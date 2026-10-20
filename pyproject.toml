@@ -1,0 +1,18 @@
+[project]
+name = "tree-species-ml"
+version = "0.1.0"
+description = "Predict Estonian forest tree species from Sentinel-2 time series using Forest Registry labels"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "pandas",
+    "geopandas",
+    "scikit-learn",
+]
+
+[project.optional-dependencies]
+dev = ["jupyter", "pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
