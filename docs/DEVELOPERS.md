@@ -4,6 +4,7 @@
 
 ```
 tree-species-ml/
+├── .github/workflows/ # CI/CD
 ├── conf/              # YAML configs: data paths, region, features, model hyperparameters
 ├── data/              # local data (not committed)
 │   ├── raw/           # Sentinel-2 exports and Forest Registry downloads as received
@@ -26,4 +27,13 @@ tree-species-ml/
 
 ```bash
 pip install -e ".[dev]"
+```
+
+### Linting and formatting
+
+CI runs these on every push to `main` and on pull requests. Run them locally before pushing:
+
+```bash
+ruff check src            # lint (add --fix to auto-fix)
+ruff format src           # format (CI runs --check)
 ```
