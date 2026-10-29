@@ -8,14 +8,21 @@ dependencies = [
     "numpy",
     "pandas",
     "geopandas",
+    "shapely",
+    "rasterio",
+    "affine",
     "scikit-learn",
+    "scipy",
+    "xgboost",
+    "matplotlib",
 ]
 
 [project.optional-dependencies]
 dev = ["jupyter", "pytest", "ruff"]
+dl = ["keras", "tensorflow"]
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["."]
 
 [tool.ruff]
 line-length = 100
