@@ -1,5 +1,6 @@
 """Extract Sentinel-2 pixel time series inside forest stands and label them by main species."""
 
+import argparse
 import glob
 import os
 import re
@@ -105,7 +106,8 @@ def get_pilot_pixel_matrix_with_stands(
     """Pixel time series (N, T, B) of all stand pixels in the pilot raster plus their labels.
 
     Dates with no clear pixel and pixels with no clear date are dropped. Results are also
-    saved to output_dir as stand_pixels.npy and pixel_labels.csv.
+    saved to output_dir as stand_pixels.npy, pixel_labels.csv and dates.csv (the T axis, which
+    differs between tiles because dropped dates do).
     """
     files, dates, bands = list_stacks(raster_dir)
     transform, shape, bounds, crs = get_raster_metadata(files[0])
@@ -141,5 +143,20 @@ def get_pilot_pixel_matrix_with_stands(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     labels.to_csv(output_dir / "pixel_labels.csv", index=False)
+    pd.Series(np.array(dates)[keep_t], name="date").to_csv(output_dir / "dates.csv", index=False)
     np.save(output_dir / "stand_pixels.npy", X)
     return X, labels
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raster-dir", type=Path, default=PILOT_RASTER_DIR)
+    parser.add_argument("--stand-file", type=Path, default=STAND_FILE)
+    parser.add_argument("--clearcut-file", type=Path, default=CLEARCUT_FILE)
+    parser.add_argument("--edge-buffer-m", type=float, default=20)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    get_pilot_pixel_matrix_with_stands(**vars(parser.parse_args()))
+
+
+if __name__ == "__main__":
+    main()

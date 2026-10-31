@@ -22,7 +22,7 @@ dev = ["jupyter", "pytest", "ruff"]
 dl = ["keras", "tensorflow"]
 
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["src"]
 
 [tool.ruff]
 line-length = 100

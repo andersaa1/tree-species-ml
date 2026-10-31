@@ -7,12 +7,19 @@ tree-species-ml/
 ├── .github/workflows/ # CI/CD
 ├── conf/              # YAML configs: data paths, region, features, model hyperparameters
 ├── data/              # local data (not committed)
-│   ├── raw/           # Sentinel-2 exports and Forest Registry downloads as received
-│   └── processed/     # final feature tables used for training
+│   ├── 1_forest_register/   # stand polygons (labels)
+│   ├── 2_subregions/        # subregion boundaries
+│   ├── 3_height/            # lidar canopy-height raster
+│   ├── 4_feature_tables/    # Statistical API time series, height/soil, clear-cut list
+│   ├── 5_split/             # thesis train/val/test split (final_split_clean.gpkg)
+│   ├── external/            # clear-cut layers
+│   ├── pixel_stack_rasters_subregion2_pilot/  # Sentinel-2 pixel stacks, pilot tile
+│   └── processed/     # outputs of src/ preprocessing (e.g. cnn2d_pixels/)
 ├── docs/              # project documentation
 ├── notebooks/         # Jupyter notebooks for exploration (playground)
 ├── outputs/           # trained models, metrics, figures (not committed)
 ├── scripts/           # entry points (e.g. train.py) that read conf/ and call src/
+├── src/preproccessing/ # raster preprocessing (filter_and_annotate_pixels.py)
 ├── src/tree_species/  # all model code lives here
 │   ├── data/          # loading Sentinel-2 + Forest Registry
 │   ├── features/      # time-series features, vegetation indices
@@ -83,6 +90,61 @@ validation, and 1,510 test stands.
 split. It groups stands by 5 km centroid grid cells, but its random assignments
 will not necessarily match the thesis and should not be used for a direct
 model comparison.
+
+### Extracting stand pixels on the HPC cluster
+
+`scripts/preprocess_pixels.sh` runs
+`src/preproccessing/filter_and_annotate_pixels.py` on the Rocket cluster as a
+Slurm array, with one task per Sentinel-2 tile. A tile is any directory under
+`data/sentinel2_tiles/` that holds `band_order.csv` and `pixel_stack_*.tif`.
+
+Copy the code to the cluster from the repo root. This leaves out `data/`:
+
+```bash
+rsync -av --exclude __pycache__ --exclude .ipynb_checkpoints src scripts pyproject.toml README.md <user>@rocket.hpc.ut.ee:/gpfs/helios/projects/forest-species-ml26/tree-species-ml/
+```
+
+Then run the script on the login node from that folder. Do not call `sbatch`
+on it directly: it creates the venv in
+`/gpfs/helios/projects/forest-species-ml26/venvs/tree-species-ml` if needed,
+lists the unfinished tiles and submits itself.
+
+```bash
+./scripts/preprocess_pixels.sh --array=1 --partition=testing  # try one tile first
+./scripts/preprocess_pixels.sh                                # all remaining tiles
+```
+
+Arguments are passed on to `sbatch`. `--array` numbers count unfinished tiles
+only, so leave it out for a full run. Finished tiles are skipped, so running the
+script again only retries what failed; delete a tile's output directory to redo
+it. Set `VENV_DIR` to use another environment and `MAX_PARALLEL` to change the
+limit of 20 tiles running at once.
+
+Results are written to
+`/gpfs/helios/projects/forest-species-ml26/data/processed/cnn2d_pixels/`, with
+one directory per tile:
+
+- `stand_pixels.npy`: float32 array `(N, T, B)` of pixels, dates and bands, NaN
+  where not clear.
+- `pixel_labels.csv`: `id`, `target`, `row`, `col`, `x`, `y` for each of the `N`
+  pixels. `row` and `col` are relative to the tile.
+- `dates.csv`: the `T` dates kept. All-cloudy dates are dropped per tile, so `T`
+  differs between tiles and arrays must be aligned by date before combining.
+
+A tile with no stands still finishes, with an array of shape `(0, 0, B)`. A
+directory ending in `.partial` is a tile still being processed. Logs are in
+`cnn2d_pixels/logs/<job_id>_<task>.out`.
+
+Monitor the job from a shell on the cluster (SSH or
+[Open OnDemand](https://ondemand.hpc.ut.ee)):
+
+```bash
+squeue -u $USER
+sacct -j <job_id> --format=JobID,State,Elapsed,MaxRSS,ExitCode
+```
+
+`stands_overlapping_clearcuts_over20pct.csv` only lists Subregion 2 stands, so
+tiles outside Subregion 2 keep their clear-cut stands until that list is extended.
 
 ### Installing dependencies
 
