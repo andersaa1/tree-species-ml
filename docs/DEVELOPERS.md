@@ -25,7 +25,8 @@ tree-species-ml/
 │   ├── features/      # time-series features, vegetation indices
 │   ├── split/         # spatial / stand-grouped train-validation-test splitting
 │   ├── models/        # baseline (RF, XGBoost) and alternative models
-│   └── evaluation/    # metrics, comparison against the baseline
+│   ├── evaluation/    # metrics, comparison against the baseline
+│   └── utils/         # helpers (not used by the pipeline)
 ├── tests/             # pytest tests
 └── pyproject.toml     # package metadata and dependencies
 ```
@@ -145,6 +146,52 @@ sacct -j <job_id> --format=JobID,State,Elapsed,MaxRSS,ExitCode
 
 `stands_overlapping_clearcuts_over20pct.csv` only lists Subregion 2 stands, so
 tiles outside Subregion 2 keep their clear-cut stands until that list is extended.
+
+### Inspecting pixel tiles
+
+`src/tree_species/utils/pixel_tiles.py` prints an overview of every tile in
+`data/processed/cnn2d_pixels/`, for checking the output of the step above. It
+only reads files and is not used by the training pipeline.
+
+From the repo root, locally or on the cluster:
+
+```bash
+python -m tree_species.utils.pixel_tiles                     # default paths under data/
+python -m tree_species.utils.pixel_tiles --processed-dir <dir> --raster-dir <dir>
+```
+
+Or in a notebook, where it also returns a DataFrame with one row per tile:
+
+```python
+from tree_species.utils import summarize_pixel_tiles
+
+summary = summarize_pixel_tiles("../data/processed/cnn2d_pixels", "../data/sentinel2_tiles")
+summary[["tile", "xmin", "ymin", "xmax", "ymax", "pixels", "stands"]]
+```
+
+Example output for one tile (`…` varies):
+
+```
+=== t49_pilot
+  border (raster, EPSG:3301): x 486,678 – 511,678, y 6,506,098 – 6,531,098  (25.0 x 25.0 km)
+  array: (148886, 22, 14) (pixels, dates, bands), float32, 183 MB, …% cloudy cells
+  dates: 22 of 26, 2025-01-31 – 2025-10-18, missing: 2025-02-10, 2025-03-02, 2025-04-21, 2025-09-18
+  stands: 1,178, pixels per stand: min …, median …, max …
+  classes (stands / pixels): KS 497/72,113, MA 306/33,745, LV 192/21,955, KU 88/10,726, LM 54/7,249, HB 41/3,098
+```
+
+- `border`: tile bounds in metres (EPSG:3301), read from the tile's first
+  `pixel_stack_*.tif` in `--raster-dir`. If the rasters are not there, it is the
+  extent of the stand pixels instead, shown as `border (labelled pixels, …)`.
+- `array`: shape of `stand_pixels.npy` and the share of (pixel, date) cells that
+  are cloudy (NaN).
+- `dates`: dates kept out of the planned ones, and which were dropped as
+  all-cloudy. Without rasters, "planned" means all dates found in any tile.
+- `stands`: number of stands and how many pixels each has after the 20 m edge buffer.
+- `classes`: stands and pixels per raw `peapuuliik` code (not yet grouped into `MUU`).
+
+A tile without stands prints `no stands`. The function raises a `ValueError` if
+a tile's arrays and CSVs disagree in length.
 
 ### Installing dependencies
 

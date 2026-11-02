@@ -219,6 +219,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# macOS Finder metadata
+.DS_Store
+
 # Project data and outputs (never committed)
 data/**
 !data/*/
