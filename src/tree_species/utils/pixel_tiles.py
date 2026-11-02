@@ -101,10 +101,11 @@ def summarize_pixel_tiles(
         planned = _raster_dates(rasters) or all_dates
         missing = sorted(set(planned).difference(dates[tile]))
 
+        width_km, height_km = (xmax - xmin) / 1000, (ymax - ymin) / 1000
         print(f"=== {tile}")
         print(
             f"  border ({bounds_source}, EPSG:3301): x {xmin:,.0f} – {xmax:,.0f}, "
-            f"y {ymin:,.0f} – {ymax:,.0f}  ({(xmax - xmin) / 1000:.1f} x {(ymax - ymin) / 1000:.1f} km)"
+            f"y {ymin:,.0f} – {ymax:,.0f}  ({width_km:.1f} x {height_km:.1f} km)"
         )
         row = {
             "tile": tile,
