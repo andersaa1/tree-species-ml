@@ -147,6 +147,22 @@ sacct -j <job_id> --format=JobID,State,Elapsed,MaxRSS,ExitCode
 `stands_overlapping_clearcuts_over20pct.csv` only lists Subregion 2 stands, so
 tiles outside Subregion 2 keep their clear-cut stands until that list is extended.
 
+### Training the pixel CNN
+
+Run the training module from
+the repository root:
+
+```bash
+python -m tree_species.models.train
+```
+
+By default, training reads pixel tiles from `data/processed/cnn2d_pixels/`,
+applies the Subregion 2 reference split, and saves the best validation model to
+`outputs/models/cnn2d_pixels.keras`. Use `--processed-dir`, `--split-file`, or
+`--model-path` to override those paths. Training settings such as `--epochs`,
+`--batch-size`, `--patience`, `--seed`, and `--max-pixels-per-stand` are also
+available as command-line options.
+
 ### Inspecting pixel tiles
 
 `src/tree_species/utils/pixel_tiles.py` prints an overview of every tile in
