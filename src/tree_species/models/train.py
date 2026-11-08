@@ -1,6 +1,7 @@
 """Prepare pixel datasets for CNN training."""
 
 import argparse
+import json
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import keras
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROCESSED_PIXEL_DIR = PROJECT_ROOT / "data" / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = PROJECT_ROOT / "data" / "5_split" / "final_split_clean.gpkg"
-MODEL_PATH = PROJECT_ROOT / "outputs" / "models" / "cnn2d_pixels.keras"
+MODEL_PATH = PROJECT_ROOT / "outputs" / "models" / "cnn2d_first"
 
 def build_model(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     """Build and compile a 2D CNN for the encoded pixel time-series shape."""
@@ -44,6 +45,7 @@ def train_cnn(
     processed_dir: str | Path = PROCESSED_PIXEL_DIR,
     split_file: str | Path = REFERENCE_SPLIT_FILE,
     model_path: str | Path = MODEL_PATH,
+    history_path: str | Path | None = None,
     *,
     subregion: str = "Subregion2",
     max_pixels_per_stand: int | None = None,
@@ -93,6 +95,17 @@ def train_cnn(
     model_path = Path(model_path)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     model.save(model_path)
+    if history_path is None:
+        history_path = model_path.with_name(f"{model_path.stem}_history.json")
+    history_path = Path(history_path)
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    history_data = {
+        "epoch": list(range(1, len(history.epoch) + 1)),
+        **{name: [float(value) for value in values] for name, values in history.history.items()},
+    }
+    with history_path.open("w", encoding="utf-8") as file:
+        json.dump(history_data, file, indent=2)
+        file.write("\n")
     return model, history
 
 
@@ -101,6 +114,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--processed-dir", type=Path, default=PROCESSED_PIXEL_DIR)
     parser.add_argument("--split-file", type=Path, default=REFERENCE_SPLIT_FILE)
     parser.add_argument("--model-path", type=Path, default=MODEL_PATH)
+    parser.add_argument("--history-path", type=Path)
     parser.add_argument("--subregion", default="Subregion2")
     parser.add_argument("--max-pixels-per-stand", type=int)
     parser.add_argument("--seed", type=int, default=0)
@@ -112,6 +126,7 @@ def main(argv: list[str] | None = None) -> None:
         args.processed_dir,
         args.split_file,
         args.model_path,
+        args.history_path,
         subregion=args.subregion,
         max_pixels_per_stand=args.max_pixels_per_stand,
         seed=args.seed,
@@ -120,6 +135,10 @@ def main(argv: list[str] | None = None) -> None:
         patience=args.patience,
     )
     print(f"Saved CNN model to {args.model_path}")
+    history_path = args.history_path or args.model_path.with_name(
+        f"{args.model_path.stem}_history.json"
+    )
+    print(f"Saved training history to {history_path}")
     print(f"Training stopped after {len(history.epoch)} epochs")
 
 

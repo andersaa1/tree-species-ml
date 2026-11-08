@@ -149,19 +149,35 @@ tiles outside Subregion 2 keep their clear-cut stands until that list is extende
 
 ### Training the pixel CNN
 
-Run the training module from
-the repository root:
+Install the optional deep-learning dependencies and run the training module
+from the repository root:
 
 ```bash
+pip install -e ".[dl]"
 python -m tree_species.models.train
 ```
 
 By default, training reads pixel tiles from `data/processed/cnn2d_pixels/`,
 applies the Subregion 2 reference split, and saves the best validation model to
-`outputs/models/cnn2d_pixels.keras`. Use `--processed-dir`, `--split-file`, or
-`--model-path` to override those paths. Training settings such as `--epochs`,
+`outputs/models/cnn2d_first.keras` and its epoch metrics to
+`outputs/models/cnn2d_first_history.json`. Use `--processed-dir`, `--split-file`,
+`--model-path`, or `--history-path` to override those paths. If only
+`--model-path` is changed, history is saved alongside it using the
+`<model-name>_history.json` naming pattern. Training settings such as `--epochs`,
 `--batch-size`, `--patience`, `--seed`, and `--max-pixels-per-stand` are also
 available as command-line options.
+
+Plot training and validation accuracy separately after training; the plotting
+command reads the saved JSON history and does not load the training data or
+model:
+
+```bash
+python -m tree_species.evaluation.plot_fitting
+```
+
+By default, the plot is saved to `outputs/models/cnn2d_first_accuracy.png`.
+Pass `--history <file>` to plot another run, `--output <file>` to choose an
+output path, or `--show` to open the plot interactively.
 
 ### Inspecting pixel tiles
 
