@@ -167,6 +167,21 @@ applies the Subregion 2 reference split, and saves the best validation model to
 `--batch-size`, `--patience`, `--seed`, and `--max-pixels-per-stand` are also
 available as command-line options.
 
+On the cluster, install the optional dependencies into the training environment
+once, then submit the Slurm job from the repository root:
+
+```bash
+"$<repository_root>/bin/pip" install -e ".[dl]"
+sbatch scripts/train_cnn.sh
+```
+
+The job uses the `main` partition, 8 CPUs, 64 GB of memory, and a 24-hour time
+limit. Its Slurm output is written to `cnn-train-<job-id>.out` in the submission
+directory. Pass training options through to the training module, for example
+`sbatch scripts/train_cnn.sh --epochs 200 --max-pixels-per-stand 100`. Set
+`PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, `MODEL_PATH`, or
+`HISTORY_PATH` in the environment to override the job paths.
+
 Plot training and validation accuracy separately after training; the plotting
 command reads the saved JSON history and does not load the training data or
 model:
