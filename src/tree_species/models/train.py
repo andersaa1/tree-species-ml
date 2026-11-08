@@ -5,16 +5,17 @@ import json
 from pathlib import Path
 from typing import Any
 
+import keras
 import numpy as np
 
 from tree_species.data.pixels import add_reference_split, load_pixel_tiles
-from tree_species.features.pixels import CLASSES, BandScaler, CnnSplit, build_cnn_splits
-import keras
+from tree_species.features.pixels import CLASSES, build_cnn_splits
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROCESSED_PIXEL_DIR = PROJECT_ROOT / "data" / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = PROJECT_ROOT / "data" / "5_split" / "final_split_clean.gpkg"
 MODEL_PATH = PROJECT_ROOT / "outputs" / "models" / "cnn2d_first"
+
 
 def build_model(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     """Build and compile a 2D CNN for the encoded pixel time-series shape."""
