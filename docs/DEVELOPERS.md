@@ -172,6 +172,10 @@ once. Use the checkout's absolute path so pip does not depend on the current
 working directory:
 
 ```bash
+PROJECT_BASE=/gpfs/helios/projects/forest-species-ml26
+PROJECT_DIR="$PROJECT_BASE/tree-species-ml"
+VENV_DIR="$PROJECT_BASE/venvs/tree-species-ml"
+export PROJECT_DIR VENV_DIR
 unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
 "$VENV_DIR/bin/python" -m pip install -e "${PROJECT_DIR}[dl]"
 cd "$PROJECT_DIR"

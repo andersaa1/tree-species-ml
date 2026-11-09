@@ -16,8 +16,9 @@ set -euo pipefail
 # (for example, Python 3.8 NumPy) into this virtual environment.
 unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
 
-PROJECT_DIR=${PROJECT_DIR:-/gpfs/helios/projects/forest-species-ml26}
-VENV_DIR=${VENV_DIR:-$PROJECT_DIR/venvs/tree-species-ml}
+PROJECT_BASE=${PROJECT_BASE:-/gpfs/helios/projects/forest-species-ml26}
+PROJECT_DIR=${PROJECT_DIR:-$PROJECT_BASE/tree-species-ml}
+VENV_DIR=${VENV_DIR:-$PROJECT_BASE/venvs/tree-species-ml}
 PROCESSED_DIR=${PROCESSED_DIR:-$PROJECT_DIR/data/processed/cnn2d_pixels}
 SPLIT_FILE=${SPLIT_FILE:-$PROJECT_DIR/data/5_split/final_split_clean.gpkg}
 MODEL_PATH=${MODEL_PATH:-$PROJECT_DIR/outputs/models/cnn2d_first.keras}
