@@ -8,7 +8,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_HISTORY_PATH = PROJECT_ROOT / "outputs" / "models" / "cnn2d_first_history.json"
+DEFAULT_HISTORY_PATH = PROJECT_ROOT / "outputs" / "models" / "simple_history.json"
 
 
 def plot_fitting(

@@ -154,7 +154,7 @@ from the repository root:
 
 ```bash
 pip install -e ".[dl]"
-python -m tree_species.models.train --model-name simple
+python -m tree_species.models.train --model-name <model_name>
 ```
 
 By default, training reads pixel tiles from `data/processed/cnn2d_pixels/`,
@@ -188,13 +188,13 @@ modules. If imports still fail after submission, install dependencies again
 with the cleaned environment above and check the Python and NumPy versions in
 the virtual environment.
 
-Then in the project root directory run. If no model name is provided defaults to the simple CNN.
+Then on the cluster in the project root directory run. If no model name is provided defaults to the simple CNN.
 
 ```bash
 sbatch scripts/train_cnn.sh --model-name <model_name>
 ```
 
-The job's Slurm output is written to `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
+The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
 `sbatch scripts/train_cnn.sh --model-name simple --epochs 200`. Set
 `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, `MODEL_PATH`, or
 `HISTORY_PATH` in the environment to override the job paths; set `MODEL_NAME`
