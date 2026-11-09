@@ -168,10 +168,12 @@ applies the Subregion 2 reference split, and saves the best validation model to
 available as command-line options.
 
 On the cluster, install the optional dependencies into the training environment
-once, then submit the Slurm job from the repository root:
+once. Use the checkout's absolute path so pip does not depend on the current
+working directory:
 
 ```bash
-"$<repository_root>/bin/pip" install -e ".[dl]"
+"$VENV_DIR/bin/pip" install -e "${PROJECT_DIR}[dl]"
+cd "$PROJECT_DIR"
 sbatch scripts/train_cnn.sh
 ```
 

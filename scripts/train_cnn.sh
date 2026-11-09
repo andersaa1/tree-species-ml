@@ -8,7 +8,7 @@
 #SBATCH --time=24:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --output=cnn-train-%j.out
+#SBATCH --output=outputs/cnn-train-%j.out
 
 set -euo pipefail
 
@@ -24,13 +24,13 @@ cd "$PROJECT_DIR"
 
 if [[ ! -x $PYTHON ]]; then
     echo "Python environment not found: $PYTHON" >&2
-    echo 'Create it and install the project with: pip install -e ".[dl]"' >&2
+    echo "Create it and install the project with: $PYTHON -m pip install -e ${PROJECT_DIR}[dl]" >&2
     exit 1
 fi
 
 if ! "$PYTHON" -c "import geopandas, keras, tensorflow"; then
     echo "The training environment needs geopandas, Keras, and TensorFlow." >&2
-    echo 'Install them in the configured environment with: pip install -e ".[dl]"' >&2
+    echo "Install them with: $PYTHON -m pip install -e ${PROJECT_DIR}[dl]" >&2
     exit 1
 fi
 
