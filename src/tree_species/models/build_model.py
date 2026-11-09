@@ -30,6 +30,7 @@ def build_model_simple(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     )
     return model
 
+
 # Define new models here
 MODEL_BUILDERS: dict[str, Callable[[tuple[int, ...], int], Any]] = {
     "simple": build_model_simple,

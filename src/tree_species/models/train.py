@@ -121,9 +121,7 @@ def main(argv: list[str] | None = None) -> None:
         patience=args.patience,
     )
     model_path = args.model_path or MODEL_OUTPUT_DIR / f"{args.model_name}.keras"
-    history_path = args.history_path or model_path.with_name(
-        f"{model_path.stem}_history.json"
-    )
+    history_path = args.history_path or model_path.with_name(f"{model_path.stem}_history.json")
     print(f"Saved CNN model to {model_path}")
     print(f"Saved training history to {history_path}")
     print(f"Training stopped after {len(history.epoch)} epochs")
