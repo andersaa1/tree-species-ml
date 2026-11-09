@@ -14,7 +14,7 @@ from tree_species.features.pixels import CLASSES, build_cnn_splits
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROCESSED_PIXEL_DIR = PROJECT_ROOT / "data" / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = PROJECT_ROOT / "data" / "5_split" / "final_split_clean.gpkg"
-MODEL_PATH = PROJECT_ROOT / "outputs" / "models" / "cnn2d_first"
+MODEL_PATH = PROJECT_ROOT / "outputs" / "models" / "cnn2d_first.keras"
 
 
 def build_model(input_shape: tuple[int, ...], seed: int = 0) -> Any:

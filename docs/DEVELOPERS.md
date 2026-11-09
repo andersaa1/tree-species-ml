@@ -172,10 +172,17 @@ once. Use the checkout's absolute path so pip does not depend on the current
 working directory:
 
 ```bash
-"$VENV_DIR/bin/pip" install -e "${PROJECT_DIR}[dl]"
+unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
+"$VENV_DIR/bin/python" -m pip install -e "${PROJECT_DIR}[dl]"
 cd "$PROJECT_DIR"
 sbatch scripts/train_cnn.sh
 ```
+
+The job clears these Python environment overrides before using the virtual
+environment to avoid importing incompatible packages from loaded cluster
+modules. If imports still fail after submission, install dependencies again
+with the cleaned environment above and check the Python and NumPy versions in
+the virtual environment.
 
 The job uses the `main` partition, 8 CPUs, 64 GB of memory, and a 24-hour time
 limit. Its Slurm output is written to `cnn-train-<job-id>.out` in the submission

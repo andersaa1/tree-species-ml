@@ -12,6 +12,10 @@
 
 set -euo pipefail
 
+# Prevent Python paths from loaded cluster modules leaking incompatible packages
+# (for example, Python 3.8 NumPy) into this virtual environment.
+unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
+
 PROJECT_DIR=${PROJECT_DIR:-/gpfs/helios/projects/forest-species-ml26}
 VENV_DIR=${VENV_DIR:-$PROJECT_DIR/venvs/tree-species-ml}
 PROCESSED_DIR=${PROCESSED_DIR:-$PROJECT_DIR/data/processed/cnn2d_pixels}
