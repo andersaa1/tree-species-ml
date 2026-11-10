@@ -1,8 +1,8 @@
 #!/bin/bash -l
 # Submit this script from the repository root with: sbatch scripts/train_cnn.sh
 # Training options can be passed after the script, e.g.:
-#   sbatch scripts/train_cnn.sh --epochs 200 --max-pixels-per-stand 100
-# Override PROJECT_DIR, VENV_DIR, MODEL_NAME, MODEL_PATH, or HISTORY_PATH if needed.
+#   sbatch scripts/train_cnn.sh --model-name simple --epochs 200 --max-pixels-per-stand 100
+# Override PROJECT_DIR, VENV_DIR, MODEL_PATH, or HISTORY_PATH if needed.
 #SBATCH --job-name=train_cnn
 #SBATCH --partition=main
 #SBATCH --time=24:00:00
@@ -21,8 +21,18 @@ PROJECT_DIR=${PROJECT_DIR:-$PROJECT_BASE/tree-species-ml}
 VENV_DIR=${VENV_DIR:-$PROJECT_BASE/venvs/tree-species-ml}
 PROCESSED_DIR=${PROCESSED_DIR:-$PROJECT_BASE/data/processed/cnn2d_pixels}
 SPLIT_FILE=${SPLIT_FILE:-$PROJECT_BASE/data/5_split/final_split_clean.gpkg}
-MODEL_NAME=${MODEL_NAME:-}
 PYTHON=$VENV_DIR/bin/python
+
+HAS_MODEL_NAME=false
+for arg in "$@"; do
+    case $arg in
+        --model-name|--model-name=*) HAS_MODEL_NAME=true ;;
+    esac
+done
+if [[ $HAS_MODEL_NAME != true ]]; then
+    echo "Specify a model architecture with --model-name <name>." >&2
+    exit 2
+fi
 
 cd "$PROJECT_DIR"
 
@@ -51,9 +61,6 @@ TRAIN_ARGS=(
     --processed-dir "$PROCESSED_DIR"
     --split-file "$SPLIT_FILE"
 )
-if [[ -n $MODEL_NAME ]]; then
-    TRAIN_ARGS+=(--model-name "$MODEL_NAME")
-fi
 if [[ -n ${MODEL_PATH:-} ]]; then
     TRAIN_ARGS+=(--model-path "$MODEL_PATH")
 fi
@@ -68,9 +75,6 @@ export TF_NUM_INTEROP_THREADS=2
 echo "Training pixel CNN on $(hostname)"
 echo "Processed pixels: $PROCESSED_DIR"
 echo "Reference split: $SPLIT_FILE"
-if [[ -n $MODEL_NAME ]]; then
-    echo "Model architecture: $MODEL_NAME"
-fi
 
 srun "$PYTHON" -m tree_species.models.train \
     "${TRAIN_ARGS[@]}" \

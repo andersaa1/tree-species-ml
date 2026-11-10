@@ -1,7 +1,9 @@
 import argparse
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import keras
 import numpy as np
@@ -14,7 +16,29 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROCESSED_PIXEL_DIR = PROJECT_ROOT / "data" / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = PROJECT_ROOT / "data" / "5_split" / "final_split_clean.gpkg"
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
-DEFAULT_MODEL_NAME = "simple"
+
+
+def _resolve_output_paths(
+    model_name: str,
+    model_path: str | Path | None,
+    history_path: str | Path | None,
+) -> tuple[Path, Path]:
+    """Choose output paths for one run and refuse to overwrite existing files."""
+    if model_path is None:
+        run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid4().hex[:8]}"
+        model_path = MODEL_OUTPUT_DIR / f"{model_name}_{run_id}.keras"
+    model_path = Path(model_path)
+    if history_path is None:
+        history_path = model_path.with_name(f"{model_path.stem}_history.json")
+    history_path = Path(history_path)
+
+    if model_path.resolve() == history_path.resolve():
+        raise ValueError("Model and history output paths must be different")
+    existing = [path for path in (model_path, history_path) if path.exists()]
+    if existing:
+        paths = ", ".join(str(path) for path in existing)
+        raise FileExistsError(f"Refusing to overwrite existing output file(s): {paths}")
+    return model_path, history_path
 
 
 def train_cnn(
@@ -23,7 +47,7 @@ def train_cnn(
     model_path: str | Path | None = None,
     history_path: str | Path | None = None,
     *,
-    model_name: str = DEFAULT_MODEL_NAME,
+    model_name: str,
     subregion: str = "Subregion2",
     max_pixels_per_stand: int | None = None,
     seed: int = 0,
@@ -38,6 +62,8 @@ def train_cnn(
         raise ValueError("batch_size must be positive")
     if patience < 1:
         raise ValueError("patience must be positive")
+
+    model_path, history_path = _resolve_output_paths(model_name, model_path, history_path)
 
     pixels = load_pixel_tiles(processed_dir)
     pixels = add_reference_split(pixels, split_file, subregion=subregion)
@@ -69,20 +95,14 @@ def train_cnn(
         ],
     )
 
-    if model_path is None:
-        model_path = MODEL_OUTPUT_DIR / f"{model_name}.keras"
-    model_path = Path(model_path)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     model.save(model_path)
-    if history_path is None:
-        history_path = model_path.with_name(f"{model_path.stem}_history.json")
-    history_path = Path(history_path)
     history_path.parent.mkdir(parents=True, exist_ok=True)
     history_data = {
         "epoch": list(range(1, len(history.epoch) + 1)),
         **{name: [float(value) for value in values] for name, values in history.history.items()},
     }
-    with history_path.open("w", encoding="utf-8") as file:
+    with history_path.open("x", encoding="utf-8") as file:
         json.dump(history_data, file, indent=2)
         file.write("\n")
     return model, history
@@ -95,8 +115,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--model-name",
         choices=sorted(MODEL_BUILDERS),
-        default=DEFAULT_MODEL_NAME,
-        help="Registered architecture to build; also determines the default output filename.",
+        required=True,
+        help="Registered architecture to build; also prefixes the default output filename.",
     )
     parser.add_argument("--model-path", type=Path)
     parser.add_argument("--history-path", type=Path)
@@ -107,11 +127,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--patience", type=int, default=15)
     args = parser.parse_args(argv)
+    model_path, history_path = _resolve_output_paths(
+        args.model_name,
+        args.model_path,
+        args.history_path,
+    )
     _, history = train_cnn(
         args.processed_dir,
         args.split_file,
-        args.model_path,
-        args.history_path,
+        model_path,
+        history_path,
         model_name=args.model_name,
         subregion=args.subregion,
         max_pixels_per_stand=args.max_pixels_per_stand,
@@ -120,8 +145,6 @@ def main(argv: list[str] | None = None) -> None:
         batch_size=args.batch_size,
         patience=args.patience,
     )
-    model_path = args.model_path or MODEL_OUTPUT_DIR / f"{args.model_name}.keras"
-    history_path = args.history_path or model_path.with_name(f"{model_path.stem}_history.json")
     print(f"Saved CNN model to {model_path}")
     print(f"Saved training history to {history_path}")
     print(f"Training stopped after {len(history.epoch)} epochs")

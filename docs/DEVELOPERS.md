@@ -157,15 +157,17 @@ pip install -e ".[dl]"
 python -m tree_species.models.train --model-name <model_name>
 ```
 
-By default, training reads pixel tiles from `data/processed/cnn2d_pixels/`,
-applies the Subregion 2 reference split, and saves the best validation model to
-`outputs/models/simple.keras` and its epoch metrics to
-`outputs/models/simple_history.json`. Architectures live in
+Training requires `--model-name` and reads pixel tiles from
+`data/processed/cnn2d_pixels/` by default, applies the Subregion 2 reference
+split, and saves the best validation model and its epoch metrics under
+`outputs/models/`. Default output filenames include a timestamp and unique run
+identifier so separate runs do not overwrite each other. Architectures live in
 `src/tree_species/models/build_model.py`; register each builder in
 `MODEL_BUILDERS`, then select it with `--model-name`. Run with `--help` to see
-available names. The selected name determines default model and history
-filenames. Use `--processed-dir`, `--split-file`, `--model-path`, or
-`--history-path` to override paths. Training settings such as `--epochs`,
+available names. The selected name prefixes default filenames. Use
+`--processed-dir`, `--split-file`, `--model-path`, or `--history-path` to
+override paths; training stops rather than replacing an existing file at an
+explicit output path. Training settings such as `--epochs`,
 `--batch-size`, `--patience`, `--seed`, and `--max-pixels-per-stand` are also
 available as command-line options.
 
@@ -193,7 +195,7 @@ modules. If imports still fail after submission, install dependencies again
 with the cleaned environment above and check the Python and NumPy versions in
 the virtual environment.
 
-Then on the cluster in the project root directory run. If no model name is provided defaults to the simple CNN.
+Then on the cluster in the project root directory run, specifying a model name:
 
 ```bash
 sbatch scripts/train_cnn.sh --model-name <model_name>
@@ -202,8 +204,8 @@ sbatch scripts/train_cnn.sh --model-name <model_name>
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
 `sbatch scripts/train_cnn.sh --model-name simple --epochs 200`. Set
 `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, `MODEL_PATH`, or
-`HISTORY_PATH` in the environment to override the job paths; set `MODEL_NAME`
-to select a model through the environment instead.
+`HISTORY_PATH` in the environment to override the job paths. Always provide
+`--model-name` as a command-line argument.
 
 Plot training and validation accuracy separately after training; the plotting
 command reads the saved JSON history and does not load the training data or
@@ -213,11 +215,11 @@ model:
 python -m tree_species.evaluation.plot_fitting
 ```
 
-By default, the plot reads `outputs/models/simple_history.json` and saves to
-`outputs/models/simple_accuracy.png`. Pass `--history <file>` to plot another
-run, `--output <file>` to choose an output path, or `--show` to open the plot
-interactively. To evaluate another architecture in `notebooks/evaluate_model.ipynb`,
-point `MODEL_PATH` at that architecture's saved model file.
+Pass the history JSON from the desired training run with `--history <file>`;
+the plot is saved alongside it by default. Use `--output <file>` to choose an
+output path, or `--show` to open the plot interactively. To evaluate another
+architecture in `notebooks/evaluate_model.ipynb`, point `MODEL_PATH` at that
+architecture's saved model file.
 
 ### Inspecting pixel tiles
 
