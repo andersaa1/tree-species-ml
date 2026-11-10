@@ -41,7 +41,8 @@ def build_model_temporal(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     model = keras.Sequential(
         [
             keras.Input(shape=input_shape),
-            layers.Reshape((input_shape[0], input_shape[1] * input_shape[2])), # Reshapes each date's band/channel values into features
+            # Reshapes each date's band/channel values into features
+            layers.Reshape((input_shape[0], input_shape[1] * input_shape[2])),
             layers.Conv1D(64, kernel_size=3, padding="same", use_bias=False),
             layers.BatchNormalization(),
             layers.Activation("relu"),
