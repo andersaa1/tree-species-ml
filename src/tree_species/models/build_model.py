@@ -31,9 +31,46 @@ def build_model_simple(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     return model
 
 
+def build_model_temporal(input_shape: tuple[int, ...], seed: int = 0) -> Any:
+    """Build a 1D CNN over dates, using each date's bands and encoding channels as features."""
+    if len(input_shape) != 3:
+        raise ValueError("Temporal CNN expects input_shape=(dates, bands, channels)")
+
+    layers = keras.layers
+    keras.utils.set_random_seed(seed)
+    model = keras.Sequential(
+        [
+            keras.Input(shape=input_shape),
+            layers.Reshape((input_shape[0], input_shape[1] * input_shape[2])), # Reshapes each date's band/channel values into features
+            layers.Conv1D(64, kernel_size=3, padding="same", use_bias=False),
+            layers.BatchNormalization(),
+            layers.Activation("relu"),
+            layers.MaxPooling1D(pool_size=2),
+            layers.Conv1D(128, kernel_size=3, padding="same", use_bias=False),
+            layers.BatchNormalization(),
+            layers.Activation("relu"),
+            layers.MaxPooling1D(pool_size=2),
+            layers.Conv1D(256, kernel_size=3, padding="same", use_bias=False),
+            layers.BatchNormalization(),
+            layers.Activation("relu"),
+            layers.GlobalAveragePooling1D(),
+            layers.Dense(128, activation="relu"),
+            layers.Dropout(0.5),
+            layers.Dense(len(CLASSES), activation="softmax"),
+        ]
+    )
+    model.compile(
+        optimizer=keras.optimizers.Adam(1e-3),
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"],
+    )
+    return model
+
+
 # Define new models here
 MODEL_BUILDERS: dict[str, Callable[[tuple[int, ...], int], Any]] = {
     "simple": build_model_simple,
+    "temporal": build_model_temporal,
 }
 
 

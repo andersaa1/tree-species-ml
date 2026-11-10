@@ -169,6 +169,11 @@ filenames. Use `--processed-dir`, `--split-file`, `--model-path`, or
 `--batch-size`, `--patience`, `--seed`, and `--max-pixels-per-stand` are also
 available as command-line options.
 
+The `temporal` model treats each date as a time step and flattens that date's
+band and encoding channels into features for 1D convolutions. It is intended
+for the encoded `(dates, bands, channels)` input, rather than spatial image
+patches.
+
 On the cluster, install the optional dependencies into the training environment
 once. Use the checkout's absolute path so pip does not depend on the current
 working directory:
