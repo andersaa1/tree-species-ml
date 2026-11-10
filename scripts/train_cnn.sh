@@ -19,8 +19,8 @@ unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
 PROJECT_BASE=${PROJECT_BASE:-/gpfs/helios/projects/forest-species-ml26}
 PROJECT_DIR=${PROJECT_DIR:-$PROJECT_BASE/tree-species-ml}
 VENV_DIR=${VENV_DIR:-$PROJECT_BASE/venvs/tree-species-ml}
-PROCESSED_DIR=${PROCESSED_DIR:-$PROJECT_DIR/data/processed/cnn2d_pixels}
-SPLIT_FILE=${SPLIT_FILE:-$PROJECT_DIR/data/5_split/final_split_clean.gpkg}
+PROCESSED_DIR=${PROCESSED_DIR:-$PROJECT_BASE/data/processed/cnn2d_pixels}
+SPLIT_FILE=${SPLIT_FILE:-$PROJECT_BASE/data/5_split/final_split_clean.gpkg}
 MODEL_NAME=${MODEL_NAME:-}
 PYTHON=$VENV_DIR/bin/python
 
