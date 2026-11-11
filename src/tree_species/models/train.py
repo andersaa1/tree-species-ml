@@ -13,8 +13,9 @@ from tree_species.features.pixels import build_cnn_splits
 from tree_species.models.build_model import MODEL_BUILDERS, build_model
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-PROCESSED_PIXEL_DIR = PROJECT_ROOT / "data" / "processed" / "cnn2d_pixels"
-REFERENCE_SPLIT_FILE = PROJECT_ROOT / "data" / "5_split" / "final_split_clean.gpkg"
+DATA_DIR = PROJECT_ROOT.parent / "data"
+PROCESSED_PIXEL_DIR = DATA_DIR / "processed" / "cnn2d_pixels"
+REFERENCE_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
 
 
