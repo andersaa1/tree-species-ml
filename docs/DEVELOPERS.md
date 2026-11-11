@@ -207,17 +207,27 @@ The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_
 `HISTORY_PATH` in the environment to override the job paths. Always provide
 `--model-name` as a command-line argument.
 
-Plot training and validation accuracy separately after training; the plotting
-command reads the saved JSON history and does not load the training data or
-model:
+The `train_cnn.sh` job automatically plots training and validation accuracy and
+loss after training, using that run's saved JSON history. To plot a saved
+history again, use the plotting command, which does not load the training data
+or model:
 
 ```bash
 python -m tree_species.evaluation.plot_fitting
 ```
 
 Pass the history JSON from the desired training run with `--history <file>`;
-the plot is saved alongside it by default. Use `--output <file>` to choose an
-output path, or `--show` to open the plot interactively. To evaluate another
+separate accuracy and loss plots are saved alongside it by default. Use
+`--output <file>` to choose the accuracy plot path (the loss plot uses the same
+basename with `_loss`), or `--show` to open the plots interactively. On the
+cluster, submit the plotting job from the repository root and pass the history file:
+
+```bash
+sbatch scripts/plot_fitting.sh --history outputs/models/temporal_20261110T195012_9f6280b5_history.json
+```
+
+Set `PROJECT_BASE`, `PROJECT_DIR`, `VENV_DIR`, `HISTORY_PATH`, or `OUTPUT_PATH`
+in the environment to override the job defaults. To evaluate another
 architecture in `notebooks/evaluate_model.ipynb`, point `MODEL_PATH` at that
 architecture's saved model file.
 

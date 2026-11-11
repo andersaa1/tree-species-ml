@@ -76,6 +76,24 @@ echo "Training pixel CNN on $(hostname)"
 echo "Processed pixels: $PROCESSED_DIR"
 echo "Reference split: $SPLIT_FILE"
 
+TRAIN_LOG=$(mktemp "${TMPDIR:-/tmp}/tree-species-train.XXXXXX")
+trap 'rm -f "$TRAIN_LOG"' EXIT
+
 srun "$PYTHON" -m tree_species.models.train \
     "${TRAIN_ARGS[@]}" \
-    "$@"
+    "$@" | tee "$TRAIN_LOG"
+
+HISTORY_PATH=$(sed -n 's/^Saved training history to //p' "$TRAIN_LOG" | tail -n 1)
+if [[ -z $HISTORY_PATH ]]; then
+    echo "Could not determine the saved training history path; cannot create plot." >&2
+    exit 1
+fi
+if [[ ! -f $HISTORY_PATH ]]; then
+    echo "Training history file not found: $HISTORY_PATH" >&2
+    exit 1
+fi
+
+echo "Plotting training history: $HISTORY_PATH"
+export MPLBACKEND=Agg
+srun "$PYTHON" -m tree_species.evaluation.plot_fitting \
+    --history "$HISTORY_PATH"
