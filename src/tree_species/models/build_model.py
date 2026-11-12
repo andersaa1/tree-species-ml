@@ -67,6 +67,7 @@ def build_model_temporal(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     )
     return model
 def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0):
+    layers = keras.layers
     model = keras.Sequential([
         keras.Input(shape=input_shape),
         layers.Dense(100, activation="relu"),
