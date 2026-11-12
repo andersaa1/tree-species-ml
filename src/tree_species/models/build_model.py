@@ -66,7 +66,7 @@ def build_model_temporal(input_shape: tuple[int, ...], seed: int = 0) -> Any:
         metrics=["accuracy"],
     )
     return model
-def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0):
+def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0,):
     layers = keras.layers
     model = keras.Sequential([
         keras.Input(shape=input_shape),
@@ -77,9 +77,9 @@ def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0):
         layers.Flatten(),
         layers.Dropout(0.5),
         layers.Dense(32, activation="relu"),
-        layers.Dense(n_classes, activation="softmax"),
+        layers.Dense(len(CLASSES), activation="softmax"),
     ])
-    model.compile(optimizer=keras.optimizers.Adam(lr), loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+    model.compile(optimizer=keras.optimizers.Adam(1e-5), loss="sparse_categorical_crossentropy", metrics=["accuracy"])
     return model
 
 
