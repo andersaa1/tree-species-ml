@@ -68,8 +68,11 @@ def build_model_temporal(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     return model
 def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0,):
     layers = keras.layers
+    keras.utils.set_random_seed(seed)
     model = keras.Sequential([
         keras.Input(shape=input_shape),
+        # Flattens each sample so Dense maps it to a single 100-value vector
+        layers.Flatten(),
         layers.Dense(100, activation="relu"),
         layers.Reshape((10, 10, 1)),  # the "pseudo-image"
         layers.Conv2D(32, 2, strides=1, padding="valid", activation="relu"),
