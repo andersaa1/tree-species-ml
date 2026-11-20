@@ -186,7 +186,7 @@ PROJECT_DIR="$PROJECT_BASE/tree-species-ml"
 VENV_DIR="$PROJECT_BASE/venvs/tree-species-ml"
 export PROJECT_DIR VENV_DIR
 unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
-"$VENV_DIR/bin/python" -m pip install -e "${PROJECT_DIR}[dl]"
+"$VENV_DIR/bin/python" -m pip install -e "${PROJECT_DIR}[dl,optuna]"
 ```
 
 The job clears these Python environment overrides before using the virtual
@@ -200,6 +200,19 @@ Then on the cluster in the project root directory run, specifying a model name:
 ```bash
 sbatch scripts/train_cnn.sh --model-name <model_name>
 ```
+
+Submit the Optuna search from the project root using the configured model name,
+or override it on the command line:
+
+```bash
+sbatch scripts/optimize_hyperparams.sh
+sbatch scripts/optimize_hyperparams.sh --model-name temporal
+```
+
+The Slurm log is written to `outputs/job_outputs/optuna-<job-id>.out`; the
+study database and best-trial summary are written under `outputs/optuna/`.
+Override `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, or
+`CONFIG_FILE` in the environment to change the job paths.
 
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
 `sbatch scripts/train_cnn.sh --model-name simple --epochs 200`. Set
