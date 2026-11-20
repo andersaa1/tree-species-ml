@@ -66,23 +66,34 @@ def build_model_temporal(input_shape: tuple[int, ...], seed: int = 0) -> Any:
         metrics=["accuracy"],
     )
     return model
-def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0,):
+
+
+def build_model_pseudo_image(
+    input_shape: tuple[int, ...],
+    seed: int = 0,
+):
     layers = keras.layers
     keras.utils.set_random_seed(seed)
-    model = keras.Sequential([
-        keras.Input(shape=input_shape),
-        # Flattens each sample so Dense maps it to a single 100-value vector
-        layers.Flatten(),
-        layers.Dense(100, activation="relu"),
-        layers.Reshape((10, 10, 1)),  # the "pseudo-image"
-        layers.Conv2D(32, 2, strides=1, padding="valid", activation="relu"),
-        layers.Conv2D(64, 3, strides=1, padding="valid", activation="relu"),
-        layers.Flatten(),
-        layers.Dropout(0.5),
-        layers.Dense(32, activation="relu"),
-        layers.Dense(len(CLASSES), activation="softmax"),
-    ])
-    model.compile(optimizer=keras.optimizers.Adam(1e-5), loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+    model = keras.Sequential(
+        [
+            keras.Input(shape=input_shape),
+            # Flattens each sample so Dense maps it to a single 100-value vector
+            layers.Flatten(),
+            layers.Dense(100, activation="relu"),
+            layers.Reshape((10, 10, 1)),  # the "pseudo-image"
+            layers.Conv2D(32, 2, strides=1, padding="valid", activation="relu"),
+            layers.Conv2D(64, 3, strides=1, padding="valid", activation="relu"),
+            layers.Flatten(),
+            layers.Dropout(0.5),
+            layers.Dense(32, activation="relu"),
+            layers.Dense(len(CLASSES), activation="softmax"),
+        ]
+    )
+    model.compile(
+        optimizer=keras.optimizers.Adam(1e-5),
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"],
+    )
     return model
 
 
@@ -90,7 +101,7 @@ def build_model_pseudo_image(input_shape: tuple[int, ...], seed: int = 0,):
 MODEL_BUILDERS: dict[str, Callable[[tuple[int, ...], int], Any]] = {
     "simple": build_model_simple,
     "temporal": build_model_temporal,
-    "pseudo_image": build_model_pseudo_image
+    "pseudo_image": build_model_pseudo_image,
 }
 
 
