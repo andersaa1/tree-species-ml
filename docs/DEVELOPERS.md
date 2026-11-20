@@ -214,6 +214,13 @@ study database and best-trial summary are written under `outputs/optuna/`.
 Override `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, or
 `CONFIG_FILE` in the environment to change the job paths.
 
+Run the dashboard in HPC with
+
+```bash
+"/gpfs/helios/projects/forest-species-ml26/venvs/tree-species-ml/bi
+n/optuna-dashboard" --host 127.0.0.1 --port 8080 sqlite:///outputs/optuna/tree_species.db
+```
+
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
 `sbatch scripts/train_cnn.sh --model-name simple --epochs 200`. Set
 `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, `MODEL_PATH`, or
@@ -291,6 +298,8 @@ A tile without stands prints `no stands`. The function raises a `ValueError` if
 a tile's arrays and CSVs disagree in length.
 
 ### Using Optuna
+
+!NB this is for using Optuna on your local computer not on HPC!
 
 Install Optuna and the dashboard into the project environment:
 
