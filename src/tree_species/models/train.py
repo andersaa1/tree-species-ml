@@ -42,6 +42,69 @@ def _resolve_output_paths(
     return model_path, history_path
 
 
+def _prepare_cnn_data(
+    processed_dir: str | Path,
+    split_file: str | Path,
+    *,
+    subregion: str,
+    max_pixels_per_stand: int | None,
+    seed: int,
+) -> tuple[Any, Any, dict[Any, float]]:
+    pixels = load_pixel_tiles(processed_dir)
+    pixels = add_reference_split(pixels, split_file, subregion=subregion)
+    splits, _ = build_cnn_splits(
+        pixels,
+        max_pixels_per_stand=max_pixels_per_stand,
+        seed=seed,
+    )
+    train_split, val_split = splits["train"], splits["val"]
+
+    classes, counts = np.unique(train_split.y, return_counts=True)
+    class_weights = len(train_split.y) / (len(classes) * counts)
+    class_weight = dict(zip(classes.tolist(), class_weights.tolist(), strict=True))
+    return train_split, val_split, class_weight
+
+
+def _fit_cnn(
+    model_name: str,
+    train_split: Any,
+    val_split: Any,
+    class_weight: dict[Any, float],
+    *,
+    seed: int,
+    epochs: int,
+    batch_size: int,
+    patience: int,
+) -> tuple[Any, Any]:
+    model = build_model(model_name, tuple(train_split.X.shape[1:]), seed=seed)
+    history = model.fit(
+        train_split.X,
+        train_split.y,
+        validation_data=(val_split.X, val_split.y),
+        epochs=epochs,
+        batch_size=batch_size,
+        class_weight=class_weight,
+        callbacks=[
+            keras.callbacks.EarlyStopping(
+                monitor="val_loss",
+                patience=patience,
+                restore_best_weights=True,
+            )
+        ],
+    )
+    return model, history
+
+
+def _validate_training_parameters(epochs: int, batch_size: int, patience: int) -> None:
+    for name, value in (
+        ("epochs", epochs),
+        ("batch_size", batch_size),
+        ("patience", patience),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+
+
 def train_cnn(
     processed_dir: str | Path = PROCESSED_PIXEL_DIR,
     split_file: str | Path = REFERENCE_SPLIT_FILE,
@@ -57,43 +120,26 @@ def train_cnn(
     patience: int = 15,
 ) -> tuple[Any, Any]:
     """Prepare data, train with validation-based early stopping, and save the best model."""
-    if epochs < 1:
-        raise ValueError("epochs must be positive")
-    if batch_size < 1:
-        raise ValueError("batch_size must be positive")
-    if patience < 1:
-        raise ValueError("patience must be positive")
+    _validate_training_parameters(epochs, batch_size, patience)
 
     model_path, history_path = _resolve_output_paths(model_name, model_path, history_path)
 
-    pixels = load_pixel_tiles(processed_dir)
-    pixels = add_reference_split(pixels, split_file, subregion=subregion)
-
-    splits, _ = build_cnn_splits(
-        pixels,
+    train_split, val_split, class_weight = _prepare_cnn_data(
+        processed_dir,
+        split_file,
+        subregion=subregion,
         max_pixels_per_stand=max_pixels_per_stand,
         seed=seed,
     )
-    train_split, val_split = splits["train"], splits["val"]
-    model = build_model(model_name, tuple(train_split.X.shape[1:]), seed=seed)
-
-    classes, counts = np.unique(train_split.y, return_counts=True)
-    class_weights = len(train_split.y) / (len(classes) * counts)
-    class_weight = dict(zip(classes.tolist(), class_weights.tolist(), strict=True))
-    history = model.fit(
-        train_split.X,
-        train_split.y,
-        validation_data=(val_split.X, val_split.y),
+    model, history = _fit_cnn(
+        model_name,
+        train_split,
+        val_split,
+        class_weight,
+        seed=seed,
         epochs=epochs,
         batch_size=batch_size,
-        class_weight=class_weight,
-        callbacks=[
-            keras.callbacks.EarlyStopping(
-                monitor="val_loss",
-                patience=patience,
-                restore_best_weights=True,
-            )
-        ],
+        patience=patience,
     )
 
     model_path.parent.mkdir(parents=True, exist_ok=True)

@@ -20,6 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["jupyter", "pytest", "ruff"]
 dl = ["keras", "tensorflow"]
+optuna = ["optuna", "optuna-dashboard"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

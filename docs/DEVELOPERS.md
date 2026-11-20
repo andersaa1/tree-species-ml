@@ -5,7 +5,7 @@
 ```
 tree-species-ml/
 ├── .github/workflows/ # CI/CD
-├── conf/              # YAML configs: data paths, region, features, model hyperparameters
+├── conf/              # TOML configs: data paths, region, features, model hyperparameters
 ├── data/              # local data (not committed)
 │   ├── 1_forest_register/   # stand polygons (labels)
 │   ├── 2_subregions/        # subregion boundaries
@@ -276,6 +276,39 @@ Example output for one tile (`…` varies):
 
 A tile without stands prints `no stands`. The function raises a `ValueError` if
 a tile's arrays and CSVs disagree in length.
+
+### Using Optuna
+
+Install Optuna and the dashboard into the project environment:
+
+```bash
+pip install -e ".[dl,optuna]"
+```
+
+The search uses `conf/hyperparameters.toml` by default. It tunes the parameters
+listed under `[optuna.search_space]` and uses the selected model from
+`[training].model_name`, or an override passed with `--model-name`:
+
+```bash
+python -m tree_species.models.optimize_hyperparams
+python -m tree_species.models.optimize_hyperparams --model-name temporal
+```
+
+The current training pipeline supports tuning `epochs`, `batch_size`, and
+`patience`; other settings must remain fixed under `[training]`.
+
+The study is persisted in the configured SQLite database under
+`outputs/optuna/`; a JSON summary of the best trial is saved alongside it.
+Run the dashboard in another terminal, using the same storage URL as the TOML
+file:
+
+```bash
+optuna-dashboard sqlite:///outputs/optuna/tree_species.db
+```
+
+Open the local URL printed by the dashboard (normally
+`http://localhost:8080/`). The study name includes the model name so searches
+for different architectures remain separate.
 
 ### Installing dependencies
 

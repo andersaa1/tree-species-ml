@@ -1,0 +1,23 @@
+title = "hyperparameter configuration"
+
+[training]
+model_name = "simple"
+seed = 0
+patience = 15
+
+[optuna]
+study_name = "tree-species"
+direction = "maximize"
+metric = "val_accuracy"
+n_trials = 50
+storage = "sqlite:///outputs/optuna/tree_species.db"
+
+[optuna.search_space.batch_size]
+kind = "categorical"
+choices = [32, 64, 128]
+
+[optuna.search_space.epochs]
+kind = "int"
+low = 50
+high = 200
+step = 25
