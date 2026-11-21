@@ -14,7 +14,7 @@
 # Override PROJECT_DIR, VENV_DIR, TORCH_HOME, MODEL_PATH, or HISTORY_PATH if needed.
 #SBATCH --job-name=train_transformer
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:1
+#SBATCH --gres=gpu:tesla:1
 #SBATCH --time=4:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
