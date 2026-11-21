@@ -11,7 +11,9 @@
 #   TORCH_HOME=/gpfs/helios/projects/forest-species-ml26/torch_cache \
 #     $VENV_DIR/bin/python -c "from torchvision.models import vit_b_16, ViT_B_16_Weights; \
 #     vit_b_16(weights=ViT_B_16_Weights.IMAGENET1K_V1)"
-# Override PROJECT_DIR, VENV_DIR, TORCH_HOME, MODEL_PATH, or HISTORY_PATH if needed.
+# Python comes from the virtualenv active when you run sbatch (sbatch passes on VIRTUAL_ENV);
+# with none active, the shared project venv is used. VENV_DIR overrides both.
+# Override PROJECT_DIR, TORCH_HOME, MODEL_PATH, or HISTORY_PATH if needed.
 #SBATCH --job-name=train_transformer
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:tesla:1
@@ -28,11 +30,14 @@ unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
 
 PROJECT_BASE=${PROJECT_BASE:-/gpfs/helios/projects/forest-species-ml26}
 PROJECT_DIR=${PROJECT_DIR:-$PROJECT_BASE/tree-species-ml}
-VENV_DIR=${VENV_DIR:-$PROJECT_BASE/venvs/tree-species-ml}
+VENV_DIR=${VENV_DIR:-${VIRTUAL_ENV:-$PROJECT_BASE/venvs/tree-species-ml}}
 PROCESSED_DIR=${PROCESSED_DIR:-$PROJECT_BASE/data/processed/cnn2d_pixels}
 SPLIT_FILE=${SPLIT_FILE:-$PROJECT_BASE/data/5_split/final_split_clean.gpkg}
 export TORCH_HOME=${TORCH_HOME:-$PROJECT_BASE/torch_cache}
 PYTHON=$VENV_DIR/bin/python
+# TensorFlow and PyTorch each bundle LLVM; loading both in one process aborts with
+# "Option ... registered more than once". Run Keras on PyTorch so TensorFlow is never imported.
+export KERAS_BACKEND=torch
 VIT_WEIGHTS=$TORCH_HOME/hub/checkpoints/vit_b_16-c867db91.pth
 
 MODEL_ARGS=(--model-name vision_transformer)
@@ -50,9 +55,19 @@ if [[ ! -x $PYTHON ]]; then
     exit 1
 fi
 
+echo "Python: $PYTHON ($("$PYTHON" --version 2>&1))"
+MISSING=$("$PYTHON" -c "
+import importlib.util
+names = ['geopandas', 'keras', 'torch', 'torchvision']
+print(' '.join(n for n in names if importlib.util.find_spec(n) is None))
+")
+if [[ -n $MISSING ]]; then
+    echo "Missing from $PYTHON: $MISSING" >&2
+    echo "Install them into this environment with: $PYTHON -m pip install -e ${PROJECT_DIR}[dl,torch]" >&2
+    exit 1
+fi
 if ! "$PYTHON" -c "import geopandas, keras, torch, torchvision"; then
-    echo "The training environment needs geopandas, Keras, PyTorch, and torchvision." >&2
-    echo "Install them with: $PYTHON -m pip install -e ${PROJECT_DIR}[dl,torch]" >&2
+    echo "Importing the training packages together failed with $PYTHON (see error above)." >&2
     exit 1
 fi
 
