@@ -9,7 +9,8 @@ from typing import Any
 import keras
 import optuna
 
-from tree_species.models.build_model import MODEL_BUILDERS
+from tree_species.models.build_model import MODEL_BUILDERS, get_model_type
+from tree_species.models.model_type import ModelType
 from tree_species.models.train import (
     PROCESSED_PIXEL_DIR,
     REFERENCE_SPLIT_FILE,
@@ -164,6 +165,8 @@ def optimize_hyperparameters(
     if not isinstance(model_name, str) or model_name not in MODEL_BUILDERS:
         available = ", ".join(sorted(MODEL_BUILDERS))
         raise ValueError(f"Unknown model {model_name!r}. Available models: {available}")
+    if get_model_type(model_name) is not ModelType.CNN:
+        raise ValueError(f"Optuna search supports only Keras models, not {model_name!r}")
 
     unknown_training_fields = training_config.keys() - TRAINING_PARAMETERS
     if unknown_training_fields:

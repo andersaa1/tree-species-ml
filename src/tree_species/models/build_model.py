@@ -1,9 +1,11 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import keras
 
 from tree_species.features.pixels import CLASSES
+from tree_species.models.model_type import ModelType
 
 
 def build_model_simple(input_shape: tuple[int, ...], seed: int = 0) -> Any:
@@ -97,19 +99,41 @@ def build_model_pseudo_image(
     return model
 
 
+def build_vision_transformer(input_shape: tuple[int, ...], seed: int = 0) -> Any:
+    """Pretrained PyTorch ViT-B/16; torch is imported only when this model is requested."""
+    from tree_species.models import vision_transformer
+
+    return vision_transformer.build_vision_transformer(input_shape, seed)
+
+
+@dataclass(frozen=True)
+class ModelBuilder:
+    build: Callable[[tuple[int, ...], int], Any]
+    model_type: ModelType
+
+
 # Define new models here
-MODEL_BUILDERS: dict[str, Callable[[tuple[int, ...], int], Any]] = {
-    "simple": build_model_simple,
-    "temporal": build_model_temporal,
-    "pseudo_image": build_model_pseudo_image,
+MODEL_BUILDERS: dict[str, ModelBuilder] = {
+    "simple": ModelBuilder(build_model_simple, ModelType.CNN),
+    "temporal": ModelBuilder(build_model_temporal, ModelType.CNN),
+    "pseudo_image": ModelBuilder(build_model_pseudo_image, ModelType.CNN),
+    "vision_transformer": ModelBuilder(build_vision_transformer, ModelType.TRANSFORMER),
 }
+
+
+def _get_builder(model_name: str) -> ModelBuilder:
+    try:
+        return MODEL_BUILDERS[model_name]
+    except KeyError:
+        available = ", ".join(sorted(MODEL_BUILDERS))
+        raise ValueError(f"Unknown model {model_name!r}. Available models: {available}") from None
+
+
+def get_model_type(model_name: str) -> ModelType:
+    """Framework of a registered architecture."""
+    return _get_builder(model_name).model_type
 
 
 def build_model(model_name: str, input_shape: tuple[int, ...], seed: int = 0) -> Any:
     """Build a registered architecture by name."""
-    try:
-        builder = MODEL_BUILDERS[model_name]
-    except KeyError:
-        available = ", ".join(sorted(MODEL_BUILDERS))
-        raise ValueError(f"Unknown model {model_name!r}. Available models: {available}") from None
-    return builder(input_shape, seed)
+    return _get_builder(model_name).build(input_shape, seed)

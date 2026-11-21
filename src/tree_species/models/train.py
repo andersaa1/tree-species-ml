@@ -1,5 +1,6 @@
 import argparse
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,8 +10,9 @@ import keras
 import numpy as np
 
 from tree_species.data.pixels import add_reference_split, load_pixel_tiles
-from tree_species.features.pixels import build_cnn_splits
-from tree_species.models.build_model import MODEL_BUILDERS, build_model
+from tree_species.features.pixels import CLASSES, build_cnn_splits
+from tree_species.models.build_model import MODEL_BUILDERS, build_model, get_model_type
+from tree_species.models.model_type import ModelType
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = PROJECT_ROOT.parent / "data"
@@ -23,11 +25,12 @@ def _resolve_output_paths(
     model_name: str,
     model_path: str | Path | None,
     history_path: str | Path | None,
+    suffix: str = ".keras",
 ) -> tuple[Path, Path]:
     """Choose output paths for one run and refuse to overwrite existing files."""
     if model_path is None:
         run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid4().hex[:8]}"
-        model_path = MODEL_OUTPUT_DIR / f"{model_name}_{run_id}.keras"
+        model_path = MODEL_OUTPUT_DIR / f"{model_name}_{run_id}{suffix}"
     model_path = Path(model_path)
     if history_path is None:
         history_path = model_path.with_name(f"{model_path.stem}_history.json")
@@ -95,6 +98,126 @@ def _fit_cnn(
     return model, history
 
 
+@dataclass(frozen=True)
+class TrainingHistory:
+    """Per-epoch metrics shaped like keras.callbacks.History (0-based epoch, history dict)."""
+
+    epoch: list[int]
+    history: dict[str, list[float]]
+
+
+def _fit_vision_transformer(
+    model_name: str,
+    train_split: Any,
+    val_split: Any,
+    class_weight: dict[Any, float],
+    *,
+    seed: int,
+    epochs: int,
+    batch_size: int,
+    patience: int,
+    learning_rate: float,
+    weight_decay: float,
+) -> tuple[Any, TrainingHistory]:
+    """Fine-tune a PyTorch model with AdamW and val_loss early stopping (best weights kept).
+
+    Mirrors the Keras setup of _fit_cnn: class weights scale only the training loss, and the
+    loss is averaged over the batch, so loss curves are comparable to the CNN histories.
+    """
+    import torch
+    import torch.nn.functional as F
+    from torch.utils.data import DataLoader, TensorDataset
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Training {model_name} on {device}", flush=True)
+    model = build_model(model_name, tuple(train_split.X.shape[1:]), seed=seed).to(device)
+
+    weights = torch.ones(len(CLASSES), device=device)
+    for class_index, weight in class_weight.items():
+        weights[int(class_index)] = weight
+    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
+    # bfloat16 autocast roughly halves ViT-B/16 time and memory and needs no loss scaler.
+    # Only on GPUs with native bf16 (Ampere+, e.g. A100/H200); emulated bf16 on older ones is slow.
+    use_bf16 = device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8
+
+    pin_memory = device.type == "cuda"
+    train_loader = DataLoader(
+        TensorDataset(torch.from_numpy(train_split.X), torch.from_numpy(train_split.y)),
+        batch_size=batch_size,
+        shuffle=True,
+        generator=torch.Generator().manual_seed(seed),
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        TensorDataset(torch.from_numpy(val_split.X), torch.from_numpy(val_split.y)),
+        batch_size=batch_size,
+        pin_memory=pin_memory,
+    )
+
+    def run_epoch(loader: Any, train: bool) -> tuple[float, float]:
+        model.train(train)
+        total_loss = torch.zeros((), device=device)
+        correct = torch.zeros((), device=device, dtype=torch.long)
+        seen = 0
+        with torch.set_grad_enabled(train):
+            for X, y in loader:
+                X = X.to(device, non_blocking=True)
+                y = y.to(device, non_blocking=True)
+                with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                    logits = model(X)
+                losses = F.cross_entropy(logits.float(), y, reduction="none")
+                if train:
+                    losses = losses * weights[y]
+                loss = losses.mean()
+                if train:
+                    optimizer.zero_grad(set_to_none=True)
+                    loss.backward()
+                    optimizer.step()
+                total_loss += loss.detach() * len(y)
+                correct += (logits.argmax(dim=1) == y).sum()
+                seen += len(y)
+        return total_loss.item() / seen, correct.item() / seen
+
+    history: dict[str, list[float]] = {
+        "loss": [],
+        "accuracy": [],
+        "val_loss": [],
+        "val_accuracy": [],
+    }
+    best_val_loss = float("inf")
+    best_state: dict[str, Any] | None = None
+    epochs_without_improvement = 0
+    for epoch in range(epochs):
+        loss, accuracy = run_epoch(train_loader, train=True)
+        val_loss, val_accuracy = run_epoch(val_loader, train=False)
+        for name, value in (
+            ("loss", loss),
+            ("accuracy", accuracy),
+            ("val_loss", val_loss),
+            ("val_accuracy", val_accuracy),
+        ):
+            history[name].append(value)
+        print(
+            f"Epoch {epoch + 1}/{epochs} - loss: {loss:.4f} - accuracy: {accuracy:.4f}"
+            f" - val_loss: {val_loss:.4f} - val_accuracy: {val_accuracy:.4f}",
+            flush=True,
+        )
+
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            epochs_without_improvement = 0
+        else:
+            epochs_without_improvement += 1
+            if epochs_without_improvement >= patience:
+                print(f"Early stopping: no val_loss improvement for {patience} epochs", flush=True)
+                break
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    return model, TrainingHistory(epoch=list(range(len(history["loss"]))), history=history)
+
+
 def _validate_training_parameters(epochs: int, batch_size: int, patience: int) -> None:
     for name, value in (
         ("epochs", epochs),
@@ -121,6 +244,8 @@ def train_cnn(
 ) -> tuple[Any, Any]:
     """Prepare data, train with validation-based early stopping, and save the best model."""
     _validate_training_parameters(epochs, batch_size, patience)
+    if get_model_type(model_name) is not ModelType.CNN:
+        raise ValueError(f"{model_name!r} is not a Keras model; use train_vision_transformer")
 
     model_path, history_path = _resolve_output_paths(model_name, model_path, history_path)
 
@@ -144,6 +269,79 @@ def train_cnn(
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
     model.save(model_path)
+    _save_history(history, history_path)
+    return model, history
+
+
+def train_vision_transformer(
+    processed_dir: str | Path = PROCESSED_PIXEL_DIR,
+    split_file: str | Path = REFERENCE_SPLIT_FILE,
+    model_path: str | Path | None = None,
+    history_path: str | Path | None = None,
+    *,
+    model_name: str = "vision_transformer",
+    subregion: str = "Subregion2",
+    max_pixels_per_stand: int | None = None,
+    seed: int = 0,
+    epochs: int = 150,
+    batch_size: int = 64,
+    patience: int = 15,
+    learning_rate: float = 1e-4,
+    weight_decay: float = 0.05,
+) -> tuple[Any, TrainingHistory]:
+    """Fine-tune a PyTorch transformer on the CNN pixel inputs and save the best checkpoint.
+
+    The .pt checkpoint holds the state_dict plus what is needed to rebuild the model:
+    build_model(...) with pretrained=False, then model.load_state_dict(checkpoint["state_dict"]).
+    """
+    import torch
+
+    _validate_training_parameters(epochs, batch_size, patience)
+    if get_model_type(model_name) is not ModelType.TRANSFORMER:
+        raise ValueError(f"{model_name!r} is not a PyTorch transformer; use train_cnn")
+    if not learning_rate > 0:
+        raise ValueError("learning_rate must be positive")
+    if not weight_decay >= 0:
+        raise ValueError("weight_decay must be non-negative")
+
+    model_path, history_path = _resolve_output_paths(
+        model_name, model_path, history_path, suffix=".pt"
+    )
+
+    train_split, val_split, class_weight = _prepare_cnn_data(
+        processed_dir,
+        split_file,
+        subregion=subregion,
+        max_pixels_per_stand=max_pixels_per_stand,
+        seed=seed,
+    )
+    model, history = _fit_vision_transformer(
+        model_name,
+        train_split,
+        val_split,
+        class_weight,
+        seed=seed,
+        epochs=epochs,
+        batch_size=batch_size,
+        patience=patience,
+        learning_rate=learning_rate,
+        weight_decay=weight_decay,
+    )
+
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint = {
+        "model_name": model_name,
+        "input_shape": tuple(train_split.X.shape[1:]),
+        "classes": CLASSES,
+        "state_dict": model.state_dict(),
+    }
+    with model_path.open("xb") as file:
+        torch.save(checkpoint, file)
+    _save_history(history, history_path)
+    return model, history
+
+
+def _save_history(history: Any, history_path: Path) -> None:
     history_path.parent.mkdir(parents=True, exist_ok=True)
     history_data = {
         "epoch": list(range(1, len(history.epoch) + 1)),
@@ -152,7 +350,6 @@ def train_cnn(
     with history_path.open("x", encoding="utf-8") as file:
         json.dump(history_data, file, indent=2)
         file.write("\n")
-    return model, history
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -173,26 +370,62 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--epochs", type=int, default=150)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--patience", type=int, default=15)
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        help="AdamW learning rate for vision_transformer (default 1e-4).",
+    )
+    parser.add_argument(
+        "--weight-decay",
+        type=float,
+        help="AdamW weight decay for vision_transformer (default 0.05).",
+    )
     args = parser.parse_args(argv)
-    model_path, history_path = _resolve_output_paths(
-        args.model_name,
-        args.model_path,
-        args.history_path,
-    )
-    _, history = train_cnn(
-        args.processed_dir,
-        args.split_file,
-        model_path,
-        history_path,
-        model_name=args.model_name,
-        subregion=args.subregion,
-        max_pixels_per_stand=args.max_pixels_per_stand,
-        seed=args.seed,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        patience=args.patience,
-    )
-    print(f"Saved CNN model to {model_path}")
+
+    common = {
+        "model_name": args.model_name,
+        "subregion": args.subregion,
+        "max_pixels_per_stand": args.max_pixels_per_stand,
+        "seed": args.seed,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "patience": args.patience,
+    }
+    model_type = get_model_type(args.model_name)
+    if model_type is ModelType.TRANSFORMER:
+        model_path, history_path = _resolve_output_paths(
+            args.model_name, args.model_path, args.history_path, suffix=".pt"
+        )
+        optimizer_args = {
+            name: value
+            for name, value in (
+                ("learning_rate", args.learning_rate),
+                ("weight_decay", args.weight_decay),
+            )
+            if value is not None
+        }
+        _, history = train_vision_transformer(
+            args.processed_dir,
+            args.split_file,
+            model_path,
+            history_path,
+            **common,
+            **optimizer_args,
+        )
+    else:
+        if args.learning_rate is not None or args.weight_decay is not None:
+            parser.error("--learning-rate and --weight-decay apply only to vision_transformer")
+        model_path, history_path = _resolve_output_paths(
+            args.model_name, args.model_path, args.history_path
+        )
+        _, history = train_cnn(
+            args.processed_dir,
+            args.split_file,
+            model_path,
+            history_path,
+            **common,
+        )
+    print(f"Saved {args.model_name} model to {model_path}")
     print(f"Saved training history to {history_path}")
     print(f"Training stopped after {len(history.epoch)} epochs")
 
