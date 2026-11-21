@@ -101,6 +101,9 @@ def build_model_pseudo_image(
 
 def build_vision_transformer(input_shape: tuple[int, ...], seed: int = 0) -> Any:
     """Pretrained PyTorch ViT-B/16; torch is imported only when this model is requested."""
+    if keras.backend.backend() == "tensorflow":
+        # TensorFlow and PyTorch both bundle LLVM; importing torch after TensorFlow aborts.
+        raise RuntimeError("vision_transformer needs KERAS_BACKEND=torch (TensorFlow is loaded)")
     from tree_species.models import vision_transformer
 
     return vision_transformer.build_vision_transformer(input_shape, seed)

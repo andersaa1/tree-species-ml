@@ -2,12 +2,13 @@
 # Submit this script from the repository root with: sbatch scripts/train_transformer.sh
 # Training options can be passed after the script, e.g.:
 #   sbatch scripts/train_transformer.sh --epochs 30 --patience 5 --max-pixels-per-stand 100
-# --model-name defaults to vision_transformer. Pick a GPU type at submit time if needed:
+# --model-name defaults to vision_transformer and --epochs to 40 (max; early stopping can end
+# training sooner). Pick a GPU type at submit time if needed:
 #   sbatch --gres=gpu:a100-40g:1 scripts/train_transformer.sh
 # (types: tesla, a100-40g, a100-80g, h200-141g, b200-180g; Ampere+ GPUs train in bfloat16)
 #
-# The ImageNet weights are cached in TORCH_HOME. Download them once on the login node,
-# in case compute nodes have no internet access:
+# The ImageNet weights are cached in TORCH_HOME. To pre-download them on the login node
+# (optional: compute nodes have internet, so the job downloads them itself if missing):
 #   TORCH_HOME=/gpfs/helios/projects/forest-species-ml26/torch_cache \
 #     $VENV_DIR/bin/python -c "from torchvision.models import vit_b_16, ViT_B_16_Weights; \
 #     vit_b_16(weights=ViT_B_16_Weights.IMAGENET1K_V1)"
@@ -17,7 +18,7 @@
 #SBATCH --job-name=train_transformer
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:tesla:1
-#SBATCH --time=4:00:00
+#SBATCH --time=48:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --output=/gpfs/helios/projects/forest-species-ml26/tree-species-ml/outputs/job_outputs/transformer-train-%j.out
@@ -41,9 +42,11 @@ export KERAS_BACKEND=torch
 VIT_WEIGHTS=$TORCH_HOME/hub/checkpoints/vit_b_16-c867db91.pth
 
 MODEL_ARGS=(--model-name vision_transformer)
+EPOCH_ARGS=(--epochs 40)
 for arg in "$@"; do
     case $arg in
         --model-name|--model-name=*) MODEL_ARGS=() ;;
+        --epochs|--epochs=*) EPOCH_ARGS=() ;;
     esac
 done
 
@@ -76,6 +79,15 @@ if ! "$PYTHON" -c "import sys, torch; sys.exit(not torch.cuda.is_available())"; 
     echo "Check the --partition=gpu/--gres request and that torch was installed with CUDA." >&2
     exit 1
 fi
+# A torch build can see a GPU it has no kernels for (e.g. cu13x wheels dropped the V100 on
+# 'tesla' nodes), so run one operation on it before spending time loading the data.
+if ! "$PYTHON" -c "import torch; torch.ones(1, device='cuda').add_(1).cpu()"; then
+    echo "PyTorch $("$PYTHON" -c 'import torch; print(torch.__version__)') cannot run on this GPU." >&2
+    echo "Request a newer GPU (e.g. --gres=gpu:a100-40g:1) or reinstall torch for CUDA 12.6:" >&2
+    echo "  $PYTHON -m pip uninstall -y torch torchvision" >&2
+    echo "  $PYTHON -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126" >&2
+    exit 1
+fi
 
 if [[ ! -d $PROCESSED_DIR ]]; then
     echo "Processed pixel directory not found: $PROCESSED_DIR" >&2
@@ -94,6 +106,7 @@ TRAIN_ARGS=(
     --processed-dir "$PROCESSED_DIR"
     --split-file "$SPLIT_FILE"
     ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
+    ${EPOCH_ARGS[@]+"${EPOCH_ARGS[@]}"}
 )
 if [[ -n ${MODEL_PATH:-} ]]; then
     TRAIN_ARGS+=(--model-path "$MODEL_PATH")

@@ -1,5 +1,6 @@
 import argparse
 import json
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,8 @@ DATA_DIR = PROJECT_ROOT.parent / "data"
 PROCESSED_PIXEL_DIR = DATA_DIR / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
+# How often the PyTorch loop prints a progress line within an epoch
+PROGRESS_INTERVAL_SECONDS = 60
 
 
 def _resolve_output_paths(
@@ -136,22 +139,33 @@ def _fit_vision_transformer(
     for class_index, weight in class_weight.items():
         weights[int(class_index)] = weight
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
-    # bfloat16 autocast roughly halves ViT-B/16 time and memory and needs no loss scaler.
-    # Only on GPUs with native bf16 (Ampere+, e.g. A100/H200); emulated bf16 on older ones is slow.
-    use_bf16 = device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8
+    # Mixed precision runs ViT-B/16 on the GPU's tensor cores: several times faster and about
+    # half the activation memory. bfloat16 on Ampere+ (A100/H200/B200) needs no loss scaling;
+    # older GPUs (V100) have no native bf16, so they use float16 with a GradScaler instead.
+    amp_dtype = None
+    if device.type == "cuda":
+        major, _ = torch.cuda.get_device_capability(device)
+        amp_dtype = torch.bfloat16 if major >= 8 else torch.float16
+    scaler = torch.amp.GradScaler(device.type, enabled=amp_dtype == torch.float16)
+    print(f"Mixed precision: {amp_dtype or 'off (float32)'}", flush=True)
 
     pin_memory = device.type == "cuda"
     train_loader = DataLoader(
-        TensorDataset(torch.from_numpy(train_split.X), torch.from_numpy(train_split.y)),
+        TensorDataset(torch.from_numpy(train_split.X), torch.tensor(train_split.y)),
         batch_size=batch_size,
         shuffle=True,
         generator=torch.Generator().manual_seed(seed),
         pin_memory=pin_memory,
     )
     val_loader = DataLoader(
-        TensorDataset(torch.from_numpy(val_split.X), torch.from_numpy(val_split.y)),
-        batch_size=batch_size,
+        TensorDataset(torch.from_numpy(val_split.X), torch.tensor(val_split.y)),
+        batch_size=batch_size * 4,  # no activations kept for backprop, so 4x fits in memory
         pin_memory=pin_memory,
+    )
+    print(
+        f"{len(train_split.y):,} training pixels ({len(train_loader):,} batches),"
+        f" {len(val_split.y):,} validation pixels ({len(val_loader):,} batches)",
+        flush=True,
     )
 
     def run_epoch(loader: Any, train: bool) -> tuple[float, float]:
@@ -159,11 +173,14 @@ def _fit_vision_transformer(
         total_loss = torch.zeros((), device=device)
         correct = torch.zeros((), device=device, dtype=torch.long)
         seen = 0
+        start = last_report = time.monotonic()
         with torch.set_grad_enabled(train):
-            for X, y in loader:
+            for batch, (X, y) in enumerate(loader, start=1):
                 X = X.to(device, non_blocking=True)
                 y = y.to(device, non_blocking=True)
-                with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                with torch.autocast(
+                    device.type, dtype=amp_dtype or torch.float32, enabled=amp_dtype is not None
+                ):
                     logits = model(X)
                 losses = F.cross_entropy(logits.float(), y, reduction="none")
                 if train:
@@ -171,11 +188,24 @@ def _fit_vision_transformer(
                 loss = losses.mean()
                 if train:
                     optimizer.zero_grad(set_to_none=True)
-                    loss.backward()
-                    optimizer.step()
+                    scaler.scale(loss).backward()
+                    scaler.step(optimizer)
+                    scaler.update()
                 total_loss += loss.detach() * len(y)
                 correct += (logits.argmax(dim=1) == y).sum()
                 seen += len(y)
+                now = time.monotonic()
+                if now - last_report >= PROGRESS_INTERVAL_SECONDS:
+                    last_report = now
+                    elapsed = now - start
+                    eta = elapsed / batch * (len(loader) - batch)
+                    print(
+                        f"  {'train' if train else 'val'} batch {batch}/{len(loader)}"
+                        f" - loss: {total_loss.item() / seen:.4f}"
+                        f" - accuracy: {correct.item() / seen:.4f}"
+                        f" - {seen / elapsed:.0f} pixels/s - ETA {_format_duration(eta)}",
+                        flush=True,
+                    )
         return total_loss.item() / seen, correct.item() / seen
 
     history: dict[str, list[float]] = {
@@ -188,6 +218,7 @@ def _fit_vision_transformer(
     best_state: dict[str, Any] | None = None
     epochs_without_improvement = 0
     for epoch in range(epochs):
+        epoch_start = time.monotonic()
         loss, accuracy = run_epoch(train_loader, train=True)
         val_loss, val_accuracy = run_epoch(val_loader, train=False)
         for name, value in (
@@ -199,7 +230,8 @@ def _fit_vision_transformer(
             history[name].append(value)
         print(
             f"Epoch {epoch + 1}/{epochs} - loss: {loss:.4f} - accuracy: {accuracy:.4f}"
-            f" - val_loss: {val_loss:.4f} - val_accuracy: {val_accuracy:.4f}",
+            f" - val_loss: {val_loss:.4f} - val_accuracy: {val_accuracy:.4f}"
+            f" - {_format_duration(time.monotonic() - epoch_start)}",
             flush=True,
         )
 
@@ -216,6 +248,12 @@ def _fit_vision_transformer(
     if best_state is not None:
         model.load_state_dict(best_state)
     return model, TrainingHistory(epoch=list(range(len(history["loss"]))), history=history)
+
+
+def _format_duration(seconds: float) -> str:
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h{minutes:02d}m{seconds:02d}s" if hours else f"{minutes}m{seconds:02d}s"
 
 
 def _validate_training_parameters(epochs: int, batch_size: int, patience: int) -> None:
