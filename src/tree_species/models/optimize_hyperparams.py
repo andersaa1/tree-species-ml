@@ -46,9 +46,7 @@ def _require_table(config: Mapping[str, Any], key: str) -> dict[str, Any]:
     return value
 
 
-def _validate_search_space(
-    search_space: Mapping[str, Any], model_type: ModelType
-) -> None:
+def _validate_search_space(search_space: Mapping[str, Any], model_type: ModelType) -> None:
     if not search_space:
         raise ValueError("Optuna search_space must define at least one parameter")
 
@@ -78,8 +76,7 @@ def _validate_search_space(
         kind = definition.get("kind")
         if not isinstance(kind, str) or kind not in allowed_fields:
             raise ValueError(
-                f"Search-space parameter {name!r} must have kind 'int', 'float', "
-                "or 'categorical'"
+                f"Search-space parameter {name!r} must have kind 'int', 'float', or 'categorical'"
             )
         if name in TUNABLE_TRANSFORMER_PARAMETERS and kind != "float":
             raise ValueError(f"Transformer parameter {name!r} must have kind 'float'")
