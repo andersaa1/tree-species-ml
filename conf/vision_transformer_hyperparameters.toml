@@ -1,0 +1,27 @@
+title = "vision transformer hyperparameter configuration"
+
+[training]
+model_name = "vision_transformer"
+seed = 0
+epochs = 40
+batch_size = 64
+patience = 5
+
+[optuna]
+study_name = "tree-species-vit-lr-wd"
+direction = "minimize"
+metric = "val_loss"
+n_trials = 30
+storage = "sqlite:///outputs/optuna/tree_species.db"
+
+[optuna.search_space.learning_rate]
+kind = "float"
+low = 0.00001
+high = 0.0005
+log = true
+
+[optuna.search_space.weight_decay]
+kind = "float"
+low = 0.0001
+high = 0.1
+log = true

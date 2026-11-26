@@ -1,5 +1,7 @@
 import argparse
+import gc
 import json
+import math
 import re
 import tomllib
 from collections.abc import Mapping
@@ -15,6 +17,7 @@ from tree_species.models.train import (
     PROCESSED_PIXEL_DIR,
     REFERENCE_SPLIT_FILE,
     _fit_cnn,
+    _fit_vision_transformer,
     _prepare_cnn_data,
     _validate_training_parameters,
 )
@@ -23,6 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 HYPERPARAMETERS_PATH = PROJECT_ROOT / "conf" / "hyperparameters.toml"
 OPTUNA_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "optuna"
 TUNABLE_TRAINING_PARAMETERS = {"batch_size", "epochs", "patience"}
+TUNABLE_TRANSFORMER_PARAMETERS = {"learning_rate", "weight_decay"}
 TRAINING_PARAMETERS = {
     "batch_size",
     "epochs",
@@ -42,22 +46,29 @@ def _require_table(config: Mapping[str, Any], key: str) -> dict[str, Any]:
     return value
 
 
-def _validate_search_space(search_space: Mapping[str, Any]) -> None:
+def _validate_search_space(
+    search_space: Mapping[str, Any], model_type: ModelType
+) -> None:
     if not search_space:
         raise ValueError("Optuna search_space must define at least one parameter")
 
+    tunable_parameters = set(TUNABLE_TRAINING_PARAMETERS)
+    if model_type is ModelType.TRANSFORMER:
+        tunable_parameters.update(TUNABLE_TRANSFORMER_PARAMETERS)
     allowed_fields = {
         "categorical": {"kind", "choices"},
         "int": {"kind", "low", "high", "step", "log"},
+        "float": {"kind", "low", "high", "log"},
     }
     required_fields = {
         "categorical": {"kind", "choices"},
         "int": {"kind", "low", "high"},
+        "float": {"kind", "low", "high"},
     }
 
     for name, definition in search_space.items():
-        if name not in TUNABLE_TRAINING_PARAMETERS:
-            supported = ", ".join(sorted(TUNABLE_TRAINING_PARAMETERS))
+        if name not in tunable_parameters:
+            supported = ", ".join(sorted(tunable_parameters))
             raise ValueError(
                 f"Unsupported tunable training parameter {name!r}; supported: {supported}"
             )
@@ -66,6 +77,13 @@ def _validate_search_space(search_space: Mapping[str, Any]) -> None:
 
         kind = definition.get("kind")
         if not isinstance(kind, str) or kind not in allowed_fields:
+            raise ValueError(
+                f"Search-space parameter {name!r} must have kind 'int', 'float', "
+                "or 'categorical'"
+            )
+        if name in TUNABLE_TRANSFORMER_PARAMETERS and kind != "float":
+            raise ValueError(f"Transformer parameter {name!r} must have kind 'float'")
+        if name not in TUNABLE_TRANSFORMER_PARAMETERS and kind == "float":
             raise ValueError(
                 f"Search-space parameter {name!r} must have kind 'int' or 'categorical'"
             )
@@ -91,7 +109,7 @@ def _validate_search_space(search_space: Mapping[str, Any]) -> None:
                 raise ValueError(
                     f"Categorical parameter {name!r} choices must be positive integers"
                 )
-        else:
+        elif kind == "int":
             low, high = definition["low"], definition["high"]
             if any(isinstance(value, bool) or not isinstance(value, int) for value in (low, high)):
                 raise ValueError(f"Integer parameter {name!r} needs integer bounds")
@@ -104,6 +122,32 @@ def _validate_search_space(search_space: Mapping[str, Any]) -> None:
                 raise ValueError(f"Integer parameter {name!r} log must be boolean")
             if definition.get("log", False) and step != 1:
                 raise ValueError(f"Integer parameter {name!r} cannot combine log with step")
+        elif kind == "float":
+            low, high = definition["low"], definition["high"]
+            if any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                for value in (low, high)
+            ):
+                raise ValueError(f"Float parameter {name!r} needs finite numeric bounds")
+            if low < 0 or high <= low:
+                raise ValueError(f"Float parameter {name!r} needs non-negative, ordered bounds")
+            if name == "learning_rate" and low <= 0:
+                raise ValueError("Learning-rate search bounds must be positive")
+            log = definition.get("log", False)
+            if not isinstance(log, bool):
+                raise ValueError(f"Float parameter {name!r} log must be boolean")
+            if log and low <= 0:
+                raise ValueError(f"Float parameter {name!r} needs positive bounds for log sampling")
+
+    if model_type is ModelType.TRANSFORMER:
+        missing_transformer_parameters = TUNABLE_TRANSFORMER_PARAMETERS - search_space.keys()
+        if missing_transformer_parameters:
+            raise ValueError(
+                "Transformer search_space must include: "
+                + ", ".join(sorted(missing_transformer_parameters))
+            )
 
 
 def _suggest_parameters(trial: optuna.Trial, search_space: Mapping[str, Any]) -> dict[str, Any]:
@@ -116,6 +160,13 @@ def _suggest_parameters(trial: optuna.Trial, search_space: Mapping[str, Any]) ->
                 definition["low"],
                 definition["high"],
                 step=definition.get("step", 1),
+                log=definition.get("log", False),
+            )
+        elif kind == "float":
+            parameters[name] = trial.suggest_float(
+                name,
+                definition["low"],
+                definition["high"],
                 log=definition.get("log", False),
             )
         else:
@@ -158,15 +209,14 @@ def optimize_hyperparameters(
     search_space = optuna_config.get("search_space")
     if not isinstance(search_space, dict):
         raise ValueError("Configuration section [optuna.search_space] must be a table")
-    _validate_search_space(search_space)
 
     configured_model_name = training_config.get("model_name")
     model_name = model_name or configured_model_name
     if not isinstance(model_name, str) or model_name not in MODEL_BUILDERS:
         available = ", ".join(sorted(MODEL_BUILDERS))
         raise ValueError(f"Unknown model {model_name!r}. Available models: {available}")
-    if get_model_type(model_name) is not ModelType.CNN:
-        raise ValueError(f"Optuna search supports only Keras models, not {model_name!r}")
+    model_type = get_model_type(model_name)
+    _validate_search_space(search_space, model_type)
 
     unknown_training_fields = training_config.keys() - TRAINING_PARAMETERS
     if unknown_training_fields:
@@ -230,10 +280,36 @@ def optimize_hyperparameters(
     def objective(trial: optuna.Trial) -> float:
         trial_parameters = _suggest_parameters(trial, search_space)
         current_parameters = {**training_parameters, **trial_parameters}
-        _validate_training_parameters(**current_parameters)
-        keras.backend.clear_session()
+        current_training_parameters = {
+            name: current_parameters[name] for name in TUNABLE_TRAINING_PARAMETERS
+        }
+        _validate_training_parameters(**current_training_parameters)
+
+        if model_type is ModelType.CNN:
+            keras.backend.clear_session()
+            try:
+                model, history = _fit_cnn(
+                    model_name,
+                    train_split,
+                    val_split,
+                    class_weight,
+                    seed=seed,
+                    epochs=current_parameters["epochs"],
+                    batch_size=current_parameters["batch_size"],
+                    patience=current_parameters["patience"],
+                )
+                metric_values = history.history.get(metric)
+                if not metric_values:
+                    raise ValueError(f"Training history does not contain metric {metric!r}")
+                return float(max(metric_values) if direction == "maximize" else min(metric_values))
+            finally:
+                keras.backend.clear_session()
+
+        import torch
+
+        model = None
         try:
-            _, history = _fit_cnn(
+            model, history = _fit_vision_transformer(
                 model_name,
                 train_split,
                 val_split,
@@ -242,15 +318,18 @@ def optimize_hyperparameters(
                 epochs=current_parameters["epochs"],
                 batch_size=current_parameters["batch_size"],
                 patience=current_parameters["patience"],
+                learning_rate=current_parameters["learning_rate"],
+                weight_decay=current_parameters["weight_decay"],
             )
             metric_values = history.history.get(metric)
             if not metric_values:
                 raise ValueError(f"Training history does not contain metric {metric!r}")
-            if direction == "maximize":
-                return float(max(metric_values))
-            return float(min(metric_values))
+            return float(max(metric_values) if direction == "maximize" else min(metric_values))
         finally:
-            keras.backend.clear_session()
+            del model
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     study.optimize(objective, n_trials=n_trials)
 

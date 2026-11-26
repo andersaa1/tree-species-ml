@@ -207,6 +207,7 @@ or override it on the command line:
 ```bash
 sbatch scripts/optimize_hyperparams.sh
 sbatch scripts/optimize_hyperparams.sh --model-name temporal
+sbatch scripts/optimize_transformer_hyperparams.sh
 ```
 
 The Slurm log is written to `outputs/job_outputs/optuna-<job-id>.out`; the
@@ -317,7 +318,21 @@ python -m tree_species.models.optimize_hyperparams --model-name temporal
 ```
 
 The current training pipeline supports tuning `epochs`, `batch_size`, and
-`patience`; other settings must remain fixed under `[training]`.
+`patience` for Keras models. The ViT search uses
+`conf/vision_transformer_hyperparameters.toml` to tune log-scaled `learning_rate`
+and `weight_decay` against validation loss. Submit it on a GPU with
+`scripts/optimize_transformer_hyperparams.sh`.
+
+For a local ViT search, install the PyTorch, Keras, and Optuna dependencies and
+select Keras's PyTorch backend before starting Python:
+
+```bash
+pip install -e ".[dl,torch,optuna]"
+export KERAS_BACKEND=torch
+python -m tree_species.models.optimize_hyperparams \
+  --model-name vision_transformer \
+  --config conf/vision_transformer_hyperparameters.toml
+```
 
 The study is persisted in the configured SQLite database under
 `outputs/optuna/`; a JSON summary of the best trial is saved alongside it.
