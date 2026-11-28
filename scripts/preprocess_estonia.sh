@@ -3,9 +3,8 @@
 # array with one task per tile (src/preproccessing/filter_and_annotate_pixels.py).
 #
 # Differences from scripts/preprocess_pixels.sh, which was written for the Subregion 2 tiles:
-#   * only tiles of the national 25 km grid (e386_n6456, ...) are used by default. The old
-#     Subregion 2 tiles (t49_pilot, t50, ...) lie on a shifted grid and overlap them, so taking
-#     both would extract the same pixels twice;
+#   * by default it takes the tiles of the national 25 km grid (e386_n6456, ...) and the
+#     Subregion 2 tiles t50, t51, t60 and t64, which fill gaps left in that grid;
 #   * a tile is only submitted once all its dates are downloaded (no .part files left);
 #   * clear-cut stands are removed for the whole of Estonia: the list is built from the national
 #     clear-cut layer with src/preproccessing/get_stand_clearcuts.py, same 20 % rule as the
@@ -22,8 +21,8 @@
 # what failed and picks up tiles downloaded since; delete a tile's output directory to redo it.
 # --array numbers count the tiles to do only, so leave it out for a full run.
 #
-# Environment overrides: DATA_DIR, TILES_DIR, OUTPUT_DIR, TILE_GLOB (default 'e[0-9]*_n[0-9]*', set it to
-# '*' to take every tile), N_DATES (dates a complete tile has, default 26), CLEARCUT_LAYERS
+# Environment overrides: DATA_DIR, TILES_DIR, OUTPUT_DIR, TILE_PATTERNS (space-separated tile
+# name globs, default 'e[0-9]*_n[0-9]* t50 t51 t60 t64'; '*' takes every tile), N_DATES (dates a complete tile has, default 26), CLEARCUT_LAYERS
 # (space-separated shapefiles), CLEARCUT_FILE (the list; delete it to rebuild), VENV_DIR,
 # MAX_PARALLEL.
 #SBATCH --job-name=preprocess_estonia
@@ -39,7 +38,7 @@ DATA_DIR=${DATA_DIR:-$PROJECT_DIR/data}
 TILES_DIR=${TILES_DIR:-$DATA_DIR/sentinel2_tiles}
 OUTPUT_DIR=${OUTPUT_DIR:-$DATA_DIR/processed/cnn2d_pixels_estonia}
 LOG_DIR=$OUTPUT_DIR/logs
-TILE_GLOB=${TILE_GLOB:-'e[0-9]*_n[0-9]*'}
+TILE_PATTERNS=${TILE_PATTERNS:-'e[0-9]*_n[0-9]* t50 t51 t60 t64'}
 N_DATES=${N_DATES:-26}
 STAND_FILE=$DATA_DIR/1_forest_register/puuliik_filt_pindala2.shp
 # The thesis removed stands cut between January 2025 and February 2026, which matches the 2025
@@ -74,11 +73,23 @@ make_clearcut_list() {
         --output "$CLEARCUT_FILE"
 }
 
+# True if the tile name matches one of TILE_PATTERNS
+wanted() {
+    local patterns pattern
+    read -ra patterns <<< "$TILE_PATTERNS" # read does not expand the globs against the cwd
+    for pattern in "${patterns[@]}"; do
+        # shellcheck disable=SC2053 # the pattern is a glob on purpose
+        [[ $1 == $pattern ]] && return 0
+    done
+    return 1
+}
+
 # Prints the tiles to submit; reasons for skipping incomplete ones go to stderr
 list_tiles() {
     local tile name n
     while read -r tile; do
         name=${tile#"$TILES_DIR"/}
+        wanted "$name" || continue
         [[ -e $OUTPUT_DIR/$name ]] && continue
         n=$(find "$tile" -maxdepth 1 -name 'pixel_stack_*.tif' | wc -l)
         if [[ $n -ne $N_DATES ]] || compgen -G "$tile/*.part" > /dev/null; then
@@ -86,8 +97,8 @@ list_tiles() {
             continue
         fi
         echo "$tile"
-    done < <(find "$TILES_DIR" -mindepth 2 -maxdepth 2 -name band_order.csv \
-        -path "$TILES_DIR/$TILE_GLOB/band_order.csv" -not -path '*/.*' -printf '%h\n' | sort)
+    done < <(find "$TILES_DIR" -mindepth 2 -maxdepth 2 -name band_order.csv -not -path '*/.*' \
+        -printf '%h\n' | sort)
 }
 
 submit() {
@@ -96,16 +107,18 @@ submit() {
     [[ -f $STAND_FILE ]] || { echo "missing input: $STAND_FILE" >&2; exit 1; }
     mkdir -p "$LOG_DIR"
 
-    local tile_list n_tiles n_done
+    local tile_list n_tiles n_done=0 dir
     tile_list=$(mktemp "$LOG_DIR/tiles.XXXXXX")
     list_tiles > "$tile_list"
     n_tiles=$(wc -l < "$tile_list")
-    n_done=$(find "$OUTPUT_DIR" -mindepth 1 -maxdepth 1 -type d -name "$TILE_GLOB" \
-        -not -name '*.partial' | wc -l)
+    for dir in "$OUTPUT_DIR"/*/; do
+        dir=$(basename "$dir")
+        [[ $dir != *.partial ]] && wanted "$dir" && n_done=$((n_done + 1))
+    done
     echo "tiles already done: $n_done, to submit: $n_tiles"
     if [[ $n_tiles -eq 0 ]]; then
         rm "$tile_list"
-        echo "nothing to do under $TILES_DIR (TILE_GLOB=$TILE_GLOB)"
+        echo "nothing to do under $TILES_DIR (TILE_PATTERNS=$TILE_PATTERNS)"
         exit 0
     fi
 
