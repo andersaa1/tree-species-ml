@@ -38,7 +38,7 @@ DATA_DIR=${DATA_DIR:-$PROJECT_DIR/data}
 TILES_DIR=${TILES_DIR:-$DATA_DIR/sentinel2_tiles}
 OUTPUT_DIR=${OUTPUT_DIR:-$DATA_DIR/processed/cnn2d_pixels_estonia}
 LOG_DIR=$OUTPUT_DIR/logs
-TILE_PATTERNS=${TILE_PATTERNS:-'e[0-9]*_n[0-9]* t50 t51 t60 t64'}
+TILE_PATTERNS=${TILE_PATTERNS:-'e[0-9]*_n[0-9]* t50 t51 t60 t64 t49_pilot'}
 N_DATES=${N_DATES:-26}
 STAND_FILE=$DATA_DIR/1_forest_register/puuliik_filt_pindala2.shp
 # The thesis removed stands cut between January 2025 and February 2026, which matches the 2025
