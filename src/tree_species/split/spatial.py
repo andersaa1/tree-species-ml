@@ -14,7 +14,7 @@ SPLIT_NAMES = ("train", "val", "test")
 def load_reference_splits(
     split_file: str | Path | gpd.GeoDataFrame,
     *,
-    subregion: str = "Subregion2",
+    subregion: str | None = "Subregion2",
     id_column: str = "id_left",
 ) -> Mapping[str, gpd.GeoDataFrame]:
     """Load the thesis stand assignments from ``final_split_clean.gpkg``.
@@ -23,7 +23,9 @@ def load_reference_splits(
 
     Args:
         split_file: Path to the thesis split GeoPackage or its GeoDataFrame.
-        subregion: Region whose independent thesis split should be loaded.
+        subregion: Region whose independent thesis split should be loaded, or
+            ``None`` to load every row of a file that holds one split for all of
+            Estonia (each stand once), such as ``final_split_val10.gpkg``.
         id_column: Stand ID field in the split file (``id_left`` by default).
 
     Returns:
@@ -44,13 +46,15 @@ def load_reference_splits(
     if missing:
         raise ValueError(f"Reference split is missing columns: {', '.join(sorted(missing))}")
 
-    reference = reference.loc[reference["subregion"].eq(subregion)].copy()
+    where = "the split file" if subregion is None else repr(subregion)
+    if subregion is not None:
+        reference = reference.loc[reference["subregion"].eq(subregion)].copy()
     if reference.empty:
-        raise ValueError(f"Reference split contains no stands for {subregion!r}")
+        raise ValueError(f"Reference split contains no stands for {where}")
     if reference[id_column].isna().any():
         raise ValueError(f"Reference split contains missing values in {id_column!r}")
     if reference[id_column].duplicated().any():
-        raise ValueError(f"Reference split contains duplicate stand IDs in {subregion!r}")
+        raise ValueError(f"Reference split contains duplicate stand IDs in {where}")
     if reference["group"].isna().any() or reference["dataset_split"].isna().any():
         raise ValueError("Reference split contains missing grid groups or split assignments")
 
@@ -62,7 +66,7 @@ def load_reference_splits(
 
     splits_per_group = reference.groupby("group")["dataset_split"].nunique()
     if splits_per_group.gt(1).any():
-        raise ValueError(f"Reference grid groups span multiple splits in {subregion!r}")
+        raise ValueError(f"Reference grid groups span multiple splits in {where}")
 
     return {
         split_name: reference.loc[reference["dataset_split"].eq(split_name)]

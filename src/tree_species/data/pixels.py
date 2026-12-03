@@ -90,9 +90,12 @@ def add_reference_split(
     pixels: PixelTiles,
     split_file: str | Path,
     *,
-    subregion: str = "Subregion2",
+    subregion: str | None = "Subregion2",
 ) -> PixelTiles:
-    """Keep the pixels of stands in the thesis split and attach their split and class."""
+    """Keep the pixels of stands in the thesis split and attach their split and class.
+
+    ``subregion=None`` uses every stand of the split file (see load_reference_splits).
+    """
     reference = gpd.read_file(
         split_file, columns=["id_left", "subregion", "group", "dataset_split", "target"]
     )
@@ -109,7 +112,8 @@ def add_reference_split(
     )
     dropped = pixels.labels.loc[~pixels.labels["id"].isin(stands["id"]), "id"].nunique()
     if dropped:
-        print(f"stands not in the {subregion} split (dropped): {dropped:,}")
+        where = "the" if subregion is None else f"the {subregion}"
+        print(f"stands not in {where} split (dropped): {dropped:,}")
 
     keep = labels.pop("_row").to_numpy()
     return replace(pixels, X=pixels.X[keep], labels=labels)

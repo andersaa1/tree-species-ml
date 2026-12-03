@@ -97,3 +97,22 @@ def test_load_reference_splits_rejects_groups_crossing_splits():
 
     with pytest.raises(ValueError, match="span multiple splits"):
         load_reference_splits(reference)
+
+
+def test_load_reference_splits_without_subregion_keeps_all_rows():
+    reference = gpd.GeoDataFrame(
+        {
+            "id_left": [1, 2, 3, 4],
+            "subregion": ["Subregion2", "Subregion1", "Subregion2", "Subregion5"],
+            "group": ["10_20", "10_20", "11_20", "12_20"],
+            "dataset_split": ["train", "train", "test", "val"],
+        },
+        geometry=[box(i, 0, i + 1, 1) for i in range(4)],
+        crs="EPSG:3301",
+    )
+
+    splits = load_reference_splits(reference, subregion=None)
+
+    assert splits["train"]["id_left"].tolist() == [1, 2]
+    assert splits["val"]["id_left"].tolist() == [4]
+    assert splits["test"]["id_left"].tolist() == [3]
