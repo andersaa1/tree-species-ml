@@ -59,7 +59,12 @@ def _read_tile(tile_dir: Path) -> tuple[np.ndarray, pd.DataFrame, list[str]]:
 
 
 def load_pixel_tiles(processed_dir: str | Path, tiles: list[str] | None = None) -> PixelTiles:
-    """Load pixel tiles and align them on the union of their dates."""
+    """Load pixel tiles and align them on the union of their dates.
+
+    Overlapping tiles (e.g. e511_n6506 and t49_pilot) extract the same pixels twice. All tiles
+    share the EPSG:3301 10 m grid, so a pixel is identified by its stand and centre (id, x, y);
+    only its first occurrence, in tile order, is kept.
+    """
     processed_dir = Path(processed_dir)
     if tiles is None:
         tiles = sorted(p.name for p in processed_dir.iterdir() if (p / PIXEL_FILENAME).is_file())
@@ -70,19 +75,26 @@ def load_pixel_tiles(processed_dir: str | Path, tiles: list[str] | None = None) 
     dates = sorted(set().union(*(tile_dates for _, _, tile_dates in read.values())))
     date_index = {d: i for i, d in enumerate(dates)}
 
-    # Fill one preallocated array tile by tile so only one tile is read at a time
-    n_pixels = sum(X.shape[0] for X, _, _ in read.values())
-    X_all = np.full((n_pixels, len(dates), len(BANDS)), np.nan, dtype=np.float32)
-    labels_all = []
-    start = 0
-    for tile, (X, labels, tile_dates) in read.items():
-        stop = start + X.shape[0]
-        X_all[start:stop, [date_index[d] for d in tile_dates]] = X
-        labels_all.append(labels[list(LABEL_COLUMNS)].assign(tile=tile))
-        start = stop
-
-    labels = pd.concat(labels_all, ignore_index=True)
+    labels = pd.concat(
+        [labels[list(LABEL_COLUMNS)].assign(tile=tile) for tile, (_, labels, _) in read.items()],
+        ignore_index=True,
+    )
     labels["id"] = pd.to_numeric(labels["id"], errors="raise")
+    keep = ~labels.duplicated(["id", "x", "y"]).to_numpy()
+    if not keep.all():
+        print(f"duplicate pixels from overlapping tiles (dropped): {(~keep).sum():,}")
+
+    # Fill one preallocated array tile by tile so only one tile is read at a time
+    X_all = np.full((keep.sum(), len(dates), len(BANDS)), np.nan, dtype=np.float32)
+    start = stop = 0
+    for X, _, tile_dates in read.values():
+        tile_keep = keep[stop : stop + X.shape[0]]
+        stop += X.shape[0]
+        n_kept = int(tile_keep.sum())
+        X_all[start : start + n_kept, [date_index[d] for d in tile_dates]] = X[tile_keep]
+        start += n_kept
+
+    labels = labels[keep].reset_index(drop=True)
     return PixelTiles(X=X_all, labels=labels, dates=tuple(dates))
 
 

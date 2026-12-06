@@ -94,10 +94,13 @@ model comparison.
 
 ### Extracting stand pixels on the HPC cluster
 
-`scripts/preprocess_pixels.sh` runs
-`src/preproccessing/filter_and_annotate_pixels.py` on the Rocket cluster as a
-Slurm array, with one task per Sentinel-2 tile. A tile is any directory under
-`data/sentinel2_tiles/` that holds `band_order.csv` and `pixel_stack_*.tif`.
+`scripts/preprocess_region2.sh` runs
+`src/preproccessing/filter_and_annotate_pixels.py` on the Rocket cluster for the
+seven tiles under `data/sentinel2_tiles/` that overlap Subregion 2 (`t49_pilot`,
+`t50`, `t51`, `t60`, `t64`, and the national grid tiles `e486_n6456` and
+`e511_n6506`), as a Slurm array with one task per tile. For the whole of Estonia
+use `scripts/preprocess_estonia.sh` instead. If tiles overlap, `load_pixel_tiles`
+keeps each pixel (same stand `id`, `x`, `y`) only once.
 
 Copy the code to the cluster from the repo root. This leaves out `data/`:
 
@@ -105,21 +108,16 @@ Copy the code to the cluster from the repo root. This leaves out `data/`:
 rsync -av --exclude __pycache__ --exclude .ipynb_checkpoints src scripts pyproject.toml README.md <user>@rocket.hpc.ut.ee:/gpfs/helios/projects/forest-species-ml26/tree-species-ml/
 ```
 
-Then run the script on the login node from that folder. Do not call `sbatch`
-on it directly: it creates the venv in
-`/gpfs/helios/projects/forest-species-ml26/venvs/tree-species-ml` if needed,
-lists the unfinished tiles and submits itself.
+Then submit it. It takes no options and uses the shared venv
+`/gpfs/helios/projects/forest-species-ml26/venvs/tree-species-ml`:
 
 ```bash
-./scripts/preprocess_pixels.sh --array=1 --partition=testing  # try one tile first
-./scripts/preprocess_pixels.sh                                # all remaining tiles
+sbatch scripts/preprocess_region2.sh
 ```
 
-Arguments are passed on to `sbatch`. `--array` numbers count unfinished tiles
-only, so leave it out for a full run. Finished tiles are skipped, so running the
-script again only retries what failed; delete a tile's output directory to redo
-it. Set `VENV_DIR` to use another environment and `MAX_PARALLEL` to change the
-limit of 20 tiles running at once.
+Finished tiles are skipped, so submitting again only redoes what failed; delete
+a tile's output directory to redo it. A tile that is not fully downloaded (26
+dates, no `.part` files) fails with a message instead of being processed.
 
 Results are written to
 `/gpfs/helios/projects/forest-species-ml26/data/processed/cnn2d_pixels/`, with
@@ -134,7 +132,7 @@ one directory per tile:
 
 A tile with no stands still finishes, with an array of shape `(0, 0, B)`. A
 directory ending in `.partial` is a tile still being processed. Logs are in
-`cnn2d_pixels/logs/<job_id>_<task>.out`.
+`outputs/job_outputs/preprocess-region2-<job_id>_<task>.out`.
 
 Monitor the job from a shell on the cluster (SSH or
 [Open OnDemand](https://ondemand.hpc.ut.ee)):
@@ -145,7 +143,8 @@ sacct -j <job_id> --format=JobID,State,Elapsed,MaxRSS,ExitCode
 ```
 
 `stands_overlapping_clearcuts_over20pct.csv` only lists Subregion 2 stands, so
-tiles outside Subregion 2 keep their clear-cut stands until that list is extended.
+stands of these tiles that lie outside Subregion 2 keep their clear-cut stands.
+Training drops them anyway, as they are not in the Subregion 2 reference split.
 
 ### Training the pixel CNN
 

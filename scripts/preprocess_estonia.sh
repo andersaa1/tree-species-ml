@@ -2,7 +2,7 @@
 # Extract labelled stand pixels from every Sentinel-2 tile of the whole of Estonia, as a Slurm
 # array with one task per tile (src/preproccessing/filter_and_annotate_pixels.py).
 #
-# Differences from scripts/preprocess_pixels.sh, which was written for the Subregion 2 tiles:
+# Differences from scripts/preprocess_region2.sh, which only does the seven Subregion 2 tiles:
 #   * by default it takes the tiles of the national 25 km grid (e386_n6456, ...) and the
 #     Subregion 2 tiles t50, t51, t60 and t64, which fill gaps left in that grid;
 #   * a tile is only submitted once all its dates are downloaded (no .part files left);
