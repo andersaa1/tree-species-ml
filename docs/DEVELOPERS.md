@@ -207,19 +207,38 @@ or override it on the command line:
 sbatch scripts/optimize_hyperparams.sh
 sbatch scripts/optimize_hyperparams.sh --model-name temporal
 sbatch scripts/optimize_transformer_hyperparams.sh
+CONFIG_FILE=conf/temporal_transformer_hyperparameters.toml \
+  sbatch --time=12:00:00 scripts/optimize_transformer_hyperparams.sh
 ```
 
-The Slurm log is written to `outputs/job_outputs/optuna-<job-id>.out`; the
-study database and best-trial summary are written under `outputs/optuna/`.
+The Slurm log is written to `outputs/job_outputs/optuna-<job-id>.out`
+(`optuna-transformer-<job-id>.out` for the transformer searches); the
+study database is the `[optuna].storage` file of the config, and the best-trial
+JSON is saved next to it: `outputs/optuna/` for the CNN and ViT searches,
+`outputs/optuna_temporal_transformer/` for the temporal transformer (its own
+database, because `outputs/optuna/tree_species.db` is not group-writable). The
+search scripts create files with group write permission (`umask 002`).
 Override `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, or
 `CONFIG_FILE` in the environment to change the job paths.
 
-Run the dashboard in HPC with
+To watch a search on the cluster, run the dashboard on the login node and open
+it on your own computer through an SSH tunnel. Start both in one SSH session, so
+the tunnel ends on the same login node as the dashboard. Pick a port other users
+are unlikely to take (8765 here):
 
 ```bash
-"/gpfs/helios/projects/forest-species-ml26/venvs/tree-species-ml/bi
-n/optuna-dashboard" --host 127.0.0.1 --port 8080 sqlite:///outputs/optuna/tree_species.db
+# on your computer
+ssh -L 8765:127.0.0.1:8765 <user>@rocket.hpc.ut.ee
+# then in that session
+cd /gpfs/helios/projects/forest-species-ml26/tree-species-ml
+/gpfs/helios/projects/forest-species-ml26/venvs/tree-species-ml/bin/optuna-dashboard \
+  --host 127.0.0.1 --port 8765 sqlite:///outputs/optuna/tree_species.db
 ```
+
+Open `http://localhost:8765/` in your browser and stop the dashboard with
+Ctrl+C when done. Viewing does not change the studies, so it is safe while a
+search job is writing to the database (the dashboard can also delete studies, so
+do not use those buttons unless you mean to).
 
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
 `sbatch scripts/train_cnn.sh --model-name simple --epochs 200`. Set
@@ -385,7 +404,32 @@ The current training pipeline supports tuning `epochs`, `batch_size`, and
 `patience` for Keras models. The ViT search uses
 `conf/vision_transformer_hyperparameters.toml` to tune log-scaled `learning_rate`
 and `weight_decay` against validation loss. Submit it on a GPU with
-`scripts/optimize_transformer_hyperparams.sh`.
+`scripts/optimize_transformer_hyperparams.sh`, which searches the model named in
+the config's `[training].model_name`. The temporal transformer has its own
+config, `conf/temporal_transformer_hyperparameters.toml`: it trains from scratch,
+so it searches a higher learning-rate range (1e-4 to 3e-3), weight decay
+(1e-4 to 0.1) and batch size (256 to 2048), with up to 100 epochs and patience 10
+per trial. Pass its config with `CONFIG_FILE` as shown above. Its target is
+`val_macro_f1` (macro F1 over the val pixels, maximized); `val_stand_macro_f1`
+scores the val stands instead, soft-voting each stand's pixels. Each trial also
+early-stops on its target and keeps the weights that are best on it. The F1
+targets work for the PyTorch transformers only. Its study is
+`tree-species-temporal-transformer-f1-temporal_transformer` in
+`outputs/optuna_temporal_transformer/optuna.db` (open the dashboard on that
+file to watch it); give a study a new
+`study_name` whenever its metric changes.
+
+To train the final model the same way, pass the matching early-stopping metric
+and the best parameters:
+
+```bash
+sbatch --time=04:00:00 scripts/train_transformer.sh --model-name temporal_transformer \
+  --early-stopping-metric val_macro_f1 --learning-rate <best> --weight-decay <best> \
+  --batch-size <best> --epochs 100 --patience 10
+```
+
+The PyTorch training loop records `val_macro_f1` and `val_stand_macro_f1` every
+epoch in the history and log, whichever metric it stops on.
 
 For a local ViT search, install the PyTorch, Keras, and Optuna dependencies and
 select Keras's PyTorch backend before starting Python:

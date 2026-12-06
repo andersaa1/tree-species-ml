@@ -25,7 +25,6 @@ from tree_species.models.train import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 HYPERPARAMETERS_PATH = PROJECT_ROOT / "conf" / "hyperparameters.toml"
-OPTUNA_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "optuna"
 TUNABLE_TRAINING_PARAMETERS = {"batch_size", "epochs", "patience"}
 TUNABLE_TRANSFORMER_PARAMETERS = {"learning_rate", "weight_decay"}
 TRAINING_PARAMETERS = {
@@ -270,9 +269,9 @@ def optimize_hyperparameters(
         seed=seed,
     )
 
-    output_dir = OPTUNA_OUTPUT_DIR
-    output_dir.mkdir(parents=True, exist_ok=True)
     resolved_storage_url = _resolve_storage_url(storage_url, PROJECT_ROOT)
+    # The best-trial JSON goes next to the database, the one folder known to be writable
+    output_dir = Path(resolved_storage_url.removeprefix("sqlite:///")).parent
     study_name = f"{base_study_name}-{model_name}"
     study = optuna.create_study(
         study_name=study_name,

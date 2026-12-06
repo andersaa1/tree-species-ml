@@ -21,7 +21,8 @@ study_name = "tree-species-temporal-transformer-f1"
 direction = "maximize"
 metric = "val_macro_f1"
 n_trials = 40
-storage = "sqlite:///outputs/optuna/tree_species.db"
+# Own database: outputs/optuna/tree_species.db is not writable for the whole group
+storage = "sqlite:///outputs/optuna_temporal_transformer/optuna.db"
 
 # Trained from scratch, so a higher learning-rate range than the fine-tuned ViT
 [optuna.search_space.learning_rate]
