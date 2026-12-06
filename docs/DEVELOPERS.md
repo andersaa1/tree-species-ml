@@ -289,6 +289,33 @@ The Slurm log is written to `outputs/job_outputs/evaluate-stands-<job-id>.out`.
 Set `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, or `MODEL_PATH` in
 the environment to override the job paths.
 
+### Ensembling models: soft vs hard voting
+
+`tree_species.evaluation.ensemble_voting` combines the stand predictions of
+several models, from the `<model>_mean_proba_stand_predictions_<split>.csv`
+files written above (one per model, same split), in two ways:
+
+- soft voting: average each stand's class probabilities over the models;
+- hard voting: each model votes with its predicted class; a tie goes to the tied
+  class with the highest averaged probability.
+
+```bash
+python -m tree_species.evaluation.ensemble_voting \
+  outputs/models/temporal_<run>_mean_proba_stand_predictions_val.csv \
+  outputs/models/simple_<run>_mean_proba_stand_predictions_val.csv \
+  outputs/models/pseudo_image_<run>_mean_proba_stand_predictions_val.csv
+```
+
+It prints accuracy, balanced accuracy, macro and weighted F1 and F1 per class
+for every model and both ensembles, and the stands where soft and hard voting
+differ. Only stands present in every file are used, and their true classes must
+agree. No model is run, so it takes seconds and can run on the login node.
+Results are saved next to the first file (or `--output-dir`), prefixed with
+`--name` (default `ensemble`): `ensemble_val_comparison.json`,
+`ensemble_val_per_class.csv`, and `ensemble_val_stands.csv` (each stand's class
+per model, soft and hard). With only two models every disagreement is a hard
+vote tie, so use three or more to compare the two methods meaningfully.
+
 ### Inspecting pixel tiles
 
 `src/tree_species/utils/pixel_tiles.py` prints an overview of every tile in
