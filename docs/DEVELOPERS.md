@@ -384,6 +384,41 @@ Open the local URL printed by the dashboard (normally
 `http://localhost:8080/`). The study name includes the model name so searches
 for different architectures remain separate.
 
+### Training the vision transformer on all of Estonia
+
+`tree_species.models.train_vit_estonia` fine-tunes the ViT on the pixels of all
+of Estonia, split with `final_split_val10.gpkg` (test is the thesis Subregion 2
+test set). It reads the output of `scripts/split_pixels_estonia.sh`
+(`data/processed/cnn_splits_estonia/`) and refuses split files built from
+another split. The train file is too big to hold in memory once encoded, so
+nothing is loaded whole: each epoch the train rows are read in contiguous
+blocks, in a shuffled block order, and a buffer of 64 random blocks is shuffled
+row by row. Validation is read in order, chunk by chunk.
+
+Defaults: at most 20 epochs, early stopping on val loss with patience 3, batch
+size 64, AdamW with learning rate 2e-5 and weight decay 7e-4 (rounded from the
+Optuna search), mixed precision on the GPU. Submit on one tesla GPU with a
+one-week limit:
+
+```bash
+sbatch scripts/train_vit_estonia.sh
+```
+
+After every epoch it saves the best model so far (`--model-path`, default
+`outputs/models/vision_transformer_estonia_<run>.pt`), the history JSON
+(also with `val_macro_f1`), and a resume checkpoint `<run>_last.pt`. The log
+shows progress every 10 minutes with pixels/s and the epoch ETA. If the job
+stops, continue after the last finished epoch:
+
+```bash
+sbatch scripts/train_vit_estonia.sh --model-path outputs/models/<run>.pt --resume
+```
+
+The Slurm log is `outputs/job_outputs/vit-estonia-<job-id>.out`; the accuracy
+and loss plots are made at the end. The saved model also stores the train
+scaler and dates of the split files, which the Subregion 2 stand evaluation does
+not use: it refits the scaler on the Subregion 2 pixels.
+
 ### Installing dependencies
 
 ```bash
