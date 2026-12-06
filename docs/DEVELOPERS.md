@@ -252,6 +252,44 @@ in the environment to override the job defaults. To evaluate another
 architecture in `notebooks/evaluate_model.ipynb`, point `MODEL_PATH` at that
 architecture's saved model file.
 
+### Stand-level evaluation of a trained model
+
+`tree_species.evaluation.stand_evaluation` scores an already trained model
+(`.keras` or `.pt` from the training module) per stand instead of per pixel. It
+does not train anything. Every pixel is predicted, and each stand gets the class
+with the highest mean pixel probability (`--aggregation mean_proba`, default)
+or the most frequent pixel class (`--aggregation majority`):
+
+```bash
+python -m tree_species.evaluation.stand_evaluation \
+  --model-path outputs/models/temporal_20261110T195012_9f6280b5.keras --splits val test
+```
+
+It prints a classification report per split (precision, recall, F1, true and
+predicted stand counts per class, plus accuracy, macro and weighted F1, and
+balanced accuracy). Macro averages use the classes that occur in the split's
+true or predicted labels, so a class missing from a split (e.g. `MUU` in
+validation) is not counted as F1 = 0. Results are saved next to the model (or
+in `--output-dir`): `<model>_<aggregation>_stand_metrics.json`, and per split
+`..._stand_predictions_<split>.csv` (one row per stand with its scores) and
+`..._stand_confusion_<split>.csv`. The band scaler is refitted on the training
+pixels, so pass the same `--subregion`, `--max-pixels-per-stand`, and `--seed`
+as the training run.
+
+On the cluster, submit `scripts/evaluate_stands.sh` from the repository root and
+pass the evaluation options through. Keras models run on a CPU node; a `.pt`
+vision transformer needs a GPU, requested at submit time:
+
+```bash
+sbatch scripts/evaluate_stands.sh --model-path outputs/models/temporal_20261110T195012_9f6280b5.keras
+sbatch scripts/evaluate_stands.sh --model-path <model> --splits val test --aggregation majority
+sbatch --partition=gpu --gres=gpu:a100-40g:1 scripts/evaluate_stands.sh --model-path <model>.pt
+```
+
+The Slurm log is written to `outputs/job_outputs/evaluate-stands-<job-id>.out`.
+Set `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, or `MODEL_PATH` in
+the environment to override the job paths.
+
 ### Inspecting pixel tiles
 
 `src/tree_species/utils/pixel_tiles.py` prints an overview of every tile in

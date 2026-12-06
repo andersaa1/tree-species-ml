@@ -1,0 +1,325 @@
+"""Evaluate an already trained pixel model at stand level (no training happens here).
+
+Load a saved .keras or .pt model from tree_species.models.train, predict every pixel, and combine
+the pixel predictions into one prediction per stand (forest register polygon), either by
+averaging the class probabilities of the stand's pixels (soft vote, default) or by a majority vote
+of the pixel classes. The stand predictions are then scored against the stand labels with
+accuracy, balanced accuracy, macro and weighted F1, and a per-class classification report.
+"""
+
+import argparse
+import json
+import warnings
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import (
+    accuracy_score,
+    balanced_accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
+
+from tree_species.data.loading import SPLITS
+from tree_species.features.pixels import CLASSES
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DATA_DIR = PROJECT_ROOT.parent / "data"
+PROCESSED_PIXEL_DIR = DATA_DIR / "processed" / "cnn2d_pixels"
+REFERENCE_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
+AGGREGATIONS = ("mean_proba", "majority")
+
+
+def aggregate_to_stands(
+    labels: pd.DataFrame,
+    probabilities: np.ndarray,
+    aggregation: str = "mean_proba",
+) -> pd.DataFrame:
+    """One row per stand: id, true class, predicted class, pixel count and class probabilities.
+
+    ``labels`` holds the ``id`` and ``target`` of every pixel, in the same order as the rows of
+    ``probabilities`` (N, len(CLASSES)).
+
+    - ``mean_proba``: the class with the highest mean pixel probability (soft vote).
+    - ``majority``: the most frequent pixel class; the columns hold each class's vote share. Ties go
+      to the class with the higher mean probability.
+    """
+    if aggregation not in AGGREGATIONS:
+        raise ValueError(f"aggregation must be one of {AGGREGATIONS}, got {aggregation!r}")
+    probabilities = np.asarray(probabilities, dtype=np.float64)
+    if probabilities.shape != (len(labels), len(CLASSES)):
+        raise ValueError(
+            f"probabilities have shape {probabilities.shape}, "
+            f"expected ({len(labels)}, {len(CLASSES)})"
+        )
+
+    targets_per_stand = labels.groupby("id")["target"].nunique()
+    mixed = targets_per_stand.index[targets_per_stand > 1]
+    if len(mixed):
+        raise ValueError(f"{len(mixed)} stands have pixels with different targets, e.g. {mixed[0]}")
+
+    ids = labels["id"].to_numpy()
+    mean_proba = pd.DataFrame(probabilities, columns=CLASSES).groupby(ids).mean()
+    if aggregation == "mean_proba":
+        scores = mean_proba
+    else:
+        votes = np.eye(len(CLASSES))[probabilities.argmax(axis=1)]
+        scores = pd.DataFrame(votes, columns=CLASSES).groupby(ids).mean()
+        # Break ties by the mean probability, which is below the 1 / n_pixels vote step
+        scores = scores + mean_proba.loc[scores.index] * 1e-9
+
+    stands = labels.groupby("id").agg(target=("target", "first"), n_pixels=("target", "size"))
+    stands["predicted"] = np.asarray(CLASSES)[scores.to_numpy().argmax(axis=1)]
+    if aggregation == "majority":
+        scores = scores.round(6)
+    stands = stands.join(scores.add_prefix("score_"))
+    return stands.reset_index()
+
+
+def stand_metrics(
+    y_true: np.ndarray | pd.Series,
+    y_pred: np.ndarray | pd.Series,
+) -> tuple[dict[str, float], pd.DataFrame, pd.DataFrame]:
+    """Overall metrics, per-class classification report, and confusion matrix (counts).
+
+    Macro averages are taken over the classes that occur among the true or predicted labels
+    (sklearn's default), so a class absent from a split, such as MUU in validation, does not count
+    as an F1 of 0. The per-class report still lists every class in CLASSES.
+    """
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    present = [c for c in CLASSES if c in set(y_true) | set(y_pred)]
+
+    with warnings.catch_warnings():
+        # Predicted classes missing from y_true are expected and still count as errors
+        warnings.filterwarnings("ignore", message="y_pred contains classes not in y_true")
+        balanced_accuracy = balanced_accuracy_score(y_true, y_pred)
+    summary = {
+        "n_stands": int(len(y_true)),
+        "accuracy": accuracy_score(y_true, y_pred),
+        "balanced_accuracy": balanced_accuracy,
+        "macro_precision": precision_score(
+            y_true, y_pred, labels=present, average="macro", zero_division=0
+        ),
+        "macro_recall": recall_score(
+            y_true, y_pred, labels=present, average="macro", zero_division=0
+        ),
+        "macro_f1": f1_score(y_true, y_pred, labels=present, average="macro", zero_division=0),
+        "weighted_f1": f1_score(
+            y_true, y_pred, labels=present, average="weighted", zero_division=0
+        ),
+    }
+    summary = {k: v if k == "n_stands" else float(v) for k, v in summary.items()}
+
+    report = classification_report(
+        y_true, y_pred, labels=list(CLASSES), output_dict=True, zero_division=0
+    )
+    per_class = pd.DataFrame(report).T.loc[list(CLASSES), ["precision", "recall", "f1-score"]]
+    per_class["support"] = pd.Series(y_true).value_counts().reindex(CLASSES, fill_value=0)
+    per_class["predicted"] = pd.Series(y_pred).value_counts().reindex(CLASSES, fill_value=0)
+    per_class.index.name = "class"
+
+    matrix = pd.DataFrame(
+        confusion_matrix(y_true, y_pred, labels=list(CLASSES)),
+        index=pd.Index(CLASSES, name="true"),
+        columns=pd.Index(CLASSES, name="predicted"),
+    )
+    return summary, per_class, matrix
+
+
+def format_report(split_name: str, summary: dict[str, float], per_class: pd.DataFrame) -> str:
+    """Plain-text report in the style of sklearn's classification_report."""
+    lines = [
+        f"=== {split_name}: {summary['n_stands']:,} stands",
+        f"{'':>14}{'precision':>10}{'recall':>10}{'f1-score':>10}{'support':>10}{'predicted':>11}",
+    ]
+    for name, row in per_class.iterrows():
+        lines.append(
+            f"{name:>14}{row['precision']:>10.3f}{row['recall']:>10.3f}{row['f1-score']:>10.3f}"
+            f"{int(row['support']):>10,}{int(row['predicted']):>11,}"
+        )
+    lines += [
+        "",
+        f"{'accuracy':>14}{summary['accuracy']:>30.3f}{summary['n_stands']:>10,}",
+        f"{'macro avg':>14}{summary['macro_precision']:>10.3f}{summary['macro_recall']:>10.3f}"
+        f"{summary['macro_f1']:>10.3f}{summary['n_stands']:>10,}",
+        f"{'weighted f1':>14}{summary['weighted_f1']:>30.3f}{summary['n_stands']:>10,}",
+        f"{'balanced acc':>14}{summary['balanced_accuracy']:>30.3f}{summary['n_stands']:>10,}",
+    ]
+    return "\n".join(lines)
+
+
+def load_predictor(model_path: str | Path) -> Any:
+    """Return a function X -> class probabilities (N, len(CLASSES)) for a .keras or .pt model."""
+    model_path = Path(model_path)
+    if model_path.suffix == ".keras":
+        import keras
+
+        model = keras.models.load_model(model_path)
+
+        def predict(X: np.ndarray, batch_size: int) -> np.ndarray:
+            # The Keras models end in a softmax layer
+            return model.predict(X, batch_size=batch_size, verbose=0)
+
+        return predict
+
+    if model_path.suffix == ".pt":
+        # Imported without keras: importing torch after TensorFlow aborts (see build_model.py)
+        import torch
+
+        from tree_species.models.vision_transformer import build_vision_transformer
+
+        checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
+        if tuple(checkpoint["classes"]) != CLASSES:
+            raise ValueError(f"{model_path} was trained on classes {checkpoint['classes']}")
+        if checkpoint["model_name"] != "vision_transformer":
+            raise ValueError(f"Unsupported PyTorch model {checkpoint['model_name']!r}")
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = build_vision_transformer(checkpoint["input_shape"], pretrained=False)
+        model.load_state_dict(checkpoint["state_dict"])
+        model.to(device).eval()
+
+        def predict(X: np.ndarray, batch_size: int) -> np.ndarray:
+            outputs = []
+            with torch.inference_mode():
+                for start in range(0, len(X), batch_size):
+                    batch = torch.from_numpy(X[start : start + batch_size]).to(device)
+                    outputs.append(torch.softmax(model(batch).float(), dim=1).cpu().numpy())
+            return np.concatenate(outputs) if outputs else np.empty((0, len(CLASSES)))
+
+        return predict
+
+    raise ValueError(f"Expected a .keras or .pt model file, got {model_path}")
+
+
+def evaluate_stands(
+    model_path: str | Path,
+    processed_dir: str | Path = PROCESSED_PIXEL_DIR,
+    split_file: str | Path = REFERENCE_SPLIT_FILE,
+    *,
+    splits_to_evaluate: tuple[str, ...] = ("val", "test"),
+    aggregation: str = "mean_proba",
+    subregion: str = "Subregion2",
+    max_pixels_per_stand: int | None = None,
+    seed: int = 0,
+    batch_size: int = 1024,
+) -> dict[str, dict[str, Any]]:
+    """Predict every pixel of the chosen splits and score the model per stand.
+
+    Use the same subregion, pixel cap and seed as in training: the band scaler is refitted on the
+    training pixels, so it only matches the model when the same training pixels are selected.
+
+    Returns, per split, ``summary``, ``per_class``, ``confusion_matrix`` and ``stands`` (the
+    stand-level predictions).
+    """
+    from tree_species.data.pixels import add_reference_split, load_pixel_tiles
+    from tree_species.features.pixels import build_cnn_splits
+
+    unknown = sorted(set(splits_to_evaluate).difference(SPLITS))
+    if not splits_to_evaluate or unknown:
+        raise ValueError(f"splits_to_evaluate must be a non-empty subset of {list(SPLITS)}")
+
+    predict = load_predictor(model_path)
+    pixels = load_pixel_tiles(processed_dir)
+    pixels = add_reference_split(pixels, split_file, subregion=subregion)
+    splits, _ = build_cnn_splits(pixels, max_pixels_per_stand=max_pixels_per_stand, seed=seed)
+
+    results = {}
+    for split_name in splits_to_evaluate:
+        split = splits[split_name]
+        probabilities = predict(split.X, batch_size)
+        stands = aggregate_to_stands(split.labels, probabilities, aggregation)
+        summary, per_class, matrix = stand_metrics(stands["target"], stands["predicted"])
+        summary["n_pixels"] = int(len(split.labels))
+        results[split_name] = {
+            "summary": summary,
+            "per_class": per_class,
+            "confusion_matrix": matrix,
+            "stands": stands,
+        }
+    return results
+
+
+def save_results(
+    results: dict[str, dict[str, Any]], output_dir: str | Path, prefix: str
+) -> list[Path]:
+    """Write a JSON of all metrics plus per-split stand prediction and confusion-matrix CSVs."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metrics = {
+        split_name: {
+            **result["summary"],
+            "per_class": result["per_class"].to_dict(orient="index"),
+            "confusion_matrix": result["confusion_matrix"].to_dict(orient="index"),
+        }
+        for split_name, result in results.items()
+    }
+    metrics_path = output_dir / f"{prefix}_stand_metrics.json"
+    with metrics_path.open("w", encoding="utf-8") as file:
+        json.dump(metrics, file, indent=2, default=int)
+        file.write("\n")
+
+    written = [metrics_path]
+    for split_name, result in results.items():
+        stands_path = output_dir / f"{prefix}_stand_predictions_{split_name}.csv"
+        result["stands"].to_csv(stands_path, index=False)
+        matrix_path = output_dir / f"{prefix}_stand_confusion_{split_name}.csv"
+        result["confusion_matrix"].to_csv(matrix_path)
+        written += [stands_path, matrix_path]
+    return written
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-path", type=Path, required=True, help=".keras or .pt model file")
+    parser.add_argument("--processed-dir", type=Path, default=PROCESSED_PIXEL_DIR)
+    parser.add_argument("--split-file", type=Path, default=REFERENCE_SPLIT_FILE)
+    parser.add_argument("--subregion", default="Subregion2")
+    parser.add_argument(
+        "--splits", nargs="+", choices=SPLITS, default=["val", "test"], help="splits to evaluate"
+    )
+    parser.add_argument(
+        "--aggregation",
+        choices=AGGREGATIONS,
+        default="mean_proba",
+        help="mean_proba: highest mean pixel probability; majority: most frequent pixel class",
+    )
+    parser.add_argument(
+        "--max-pixels-per-stand", type=int, help="same training pixel cap as the model run"
+    )
+    parser.add_argument("--seed", type=int, default=0, help="same cap seed as the model run")
+    parser.add_argument("--batch-size", type=int, default=1024)
+    parser.add_argument(
+        "--output-dir", type=Path, help="where to save results (default: next to the model)"
+    )
+    args = parser.parse_args(argv)
+
+    results = evaluate_stands(
+        args.model_path,
+        args.processed_dir,
+        args.split_file,
+        splits_to_evaluate=tuple(args.splits),
+        aggregation=args.aggregation,
+        subregion=args.subregion,
+        max_pixels_per_stand=args.max_pixels_per_stand,
+        seed=args.seed,
+        batch_size=args.batch_size,
+    )
+    print(f"Model: {args.model_path}  (stand aggregation: {args.aggregation})")
+    for split_name, result in results.items():
+        print()
+        print(format_report(split_name, result["summary"], result["per_class"]))
+
+    output_dir = args.output_dir or args.model_path.parent
+    prefix = f"{args.model_path.stem}_{args.aggregation}"
+    print()
+    for path in save_results(results, output_dir, prefix):
+        print(f"Saved {path}")
+
+
+if __name__ == "__main__":
+    main()
