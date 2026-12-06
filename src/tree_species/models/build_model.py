@@ -109,6 +109,15 @@ def build_vision_transformer(input_shape: tuple[int, ...], seed: int = 0) -> Any
     return vision_transformer.build_vision_transformer(input_shape, seed)
 
 
+def build_temporal_transformer(input_shape: tuple[int, ...], seed: int = 0) -> Any:
+    """PyTorch transformer over dates (one token per date); torch is imported only when used."""
+    if keras.backend.backend() == "tensorflow":
+        raise RuntimeError("temporal_transformer needs KERAS_BACKEND=torch (TensorFlow is loaded)")
+    from tree_species.models import temporal_transformer
+
+    return temporal_transformer.build_temporal_transformer(input_shape, seed)
+
+
 @dataclass(frozen=True)
 class ModelBuilder:
     build: Callable[[tuple[int, ...], int], Any]
@@ -121,6 +130,7 @@ MODEL_BUILDERS: dict[str, ModelBuilder] = {
     "temporal": ModelBuilder(build_model_temporal, ModelType.CNN),
     "pseudo_image": ModelBuilder(build_model_pseudo_image, ModelType.CNN),
     "vision_transformer": ModelBuilder(build_vision_transformer, ModelType.TRANSFORMER),
+    "temporal_transformer": ModelBuilder(build_temporal_transformer, ModelType.TRANSFORMER),
 }
 
 

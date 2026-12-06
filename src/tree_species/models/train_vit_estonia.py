@@ -1,4 +1,8 @@
-"""Train the vision transformer on the all-Estonia pixel splits, streaming batches from disk.
+"""Train a PyTorch transformer on the all-Estonia pixel splits, streaming batches from disk.
+
+--model-name picks the model: vision_transformer (default; ImageNet ViT-B/16 on each pixel's
+dates x bands grid) or temporal_transformer (small transformer with one token per date). Each
+has its own default batch size, learning rate and weight decay (MODEL_DEFAULTS).
 
 Reads the train/val files written by src/preproccessing/split_pixels.py (scripts/
 split_pixels_estonia.sh, split file final_split_val10.gpkg). The train file is too large to hold
@@ -35,11 +39,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SPLIT_DIR = PROJECT_ROOT.parent / "data" / "processed" / "cnn_splits_estonia"
 EXPECTED_SPLIT_FILE = "final_split_val10.gpkg"
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
-MODEL_NAME = "vision_transformer"
-
-# Rounded from the Optuna search (learning_rate 1.99e-05, weight_decay 7.35e-04)
-LEARNING_RATE = 2e-5
-WEIGHT_DECAY = 7e-4
+MODEL_DEFAULTS = {
+    # Rounded from the Optuna search (learning_rate 1.99e-05, weight_decay 7.35e-04)
+    "vision_transformer": {"batch_size": 64, "learning_rate": 2e-5, "weight_decay": 7e-4},
+    # Trained from scratch, so a larger learning rate; small enough for large batches
+    "temporal_transformer": {"batch_size": 1024, "learning_rate": 5e-4, "weight_decay": 1e-2},
+}
 
 # Shuffle buffer: BLOCKS_PER_BUFFER random blocks of BLOCK_ROWS contiguous rows (about 190 MB of
 # raw float32 pixels with 26 dates and 14 bands)
@@ -141,24 +146,32 @@ def train_vit_estonia(
     model_path: str | Path | None = None,
     history_path: str | Path | None = None,
     *,
+    model_name: str = "vision_transformer",
     resume: bool = False,
     expected_split_file: str = EXPECTED_SPLIT_FILE,
     epochs: int = 20,
     patience: int = 3,
-    batch_size: int = 64,
-    learning_rate: float = LEARNING_RATE,
-    weight_decay: float = WEIGHT_DECAY,
+    batch_size: int | None = None,
+    learning_rate: float | None = None,
+    weight_decay: float | None = None,
     seed: int = 0,
     pretrained: bool = True,
 ) -> Path:
-    """Fine-tune ViT-B/16 with AdamW, class-weighted loss and val_loss early stopping.
+    """Train model_name with AdamW, class-weighted loss and val_loss early stopping.
 
     Returns the path of the best model (.pt, same format as train.py's vision transformer).
     """
     import torch
     import torch.nn.functional as F
 
-    from tree_species.models.vision_transformer import build_vision_transformer
+    from tree_species.models.torch_models import build_torch_model
+
+    if model_name not in MODEL_DEFAULTS:
+        raise ValueError(f"model_name must be one of {', '.join(MODEL_DEFAULTS)}")
+    defaults = MODEL_DEFAULTS[model_name]
+    batch_size = defaults["batch_size"] if batch_size is None else batch_size
+    learning_rate = defaults["learning_rate"] if learning_rate is None else learning_rate
+    weight_decay = defaults["weight_decay"] if weight_decay is None else weight_decay
 
     for name, value in (("epochs", epochs), ("patience", patience), ("batch_size", batch_size)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -170,7 +183,7 @@ def train_vit_estonia(
         if resume:
             raise ValueError("--resume needs the --model-path of the run to continue")
         run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid4().hex[:8]}"
-        model_path = MODEL_OUTPUT_DIR / f"{MODEL_NAME}_estonia_{run_id}.pt"
+        model_path = MODEL_OUTPUT_DIR / f"{model_name}_estonia_{run_id}.pt"
     model_path = Path(model_path)
     if history_path is None:
         history_path = model_path.with_name(f"{model_path.stem}_history.json")
@@ -201,9 +214,11 @@ def train_vit_estonia(
         amp_dtype = torch.bfloat16 if major >= 8 else torch.float16
         log(f"device: {torch.cuda.get_device_name(device)}, mixed precision {amp_dtype}")
     else:
-        log("WARNING: no GPU, training ViT-B/16 on CPU is far too slow for this data")
+        log(f"WARNING: no GPU, training {model_name} on CPU is far too slow for this data")
 
-    model = build_vision_transformer(input_shape, seed, pretrained=pretrained).to(device)
+    model = build_torch_model(model_name, input_shape, seed, pretrained=pretrained).to(device)
+    n_parameters = sum(p.numel() for p in model.parameters())
+    log(f"model: {model_name}, {n_parameters:,} parameters")
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
     grad_scaler = torch.amp.GradScaler(device.type, enabled=amp_dtype == torch.float16)
     weights = torch.tensor(class_weights(train.y), dtype=torch.float32, device=device)
@@ -220,6 +235,12 @@ def train_vit_estonia(
     epochs_without_improvement = 0
     if resume:
         state = torch.load(last_path, map_location=device, weights_only=False)
+        # Checkpoints from before --model-name existed are all vision_transformer
+        resumed_name = state.get("model_name", "vision_transformer")
+        if resumed_name != model_name:
+            raise ValueError(
+                f"{last_path} is a {resumed_name} run; pass --model-name {resumed_name}"
+            )
         model.load_state_dict(state["state_dict"])
         optimizer.load_state_dict(state["optimizer"])
         grad_scaler.load_state_dict(state["grad_scaler"])
@@ -304,7 +325,7 @@ def train_vit_estonia(
     log(f"best model: {model_path}")
     log(f"to continue after a stop: --model-path {model_path} --resume")
     checkpoint_info = {
-        "model_name": MODEL_NAME,
+        "model_name": model_name,
         "input_shape": input_shape,
         "classes": CLASSES,
         "dates": list(train.dates),
@@ -348,6 +369,7 @@ def train_vit_estonia(
             log(f"  no val_loss improvement for {epochs_without_improvement}/{patience} epochs")
 
         last = {
+            "model_name": model_name,
             "state_dict": model.state_dict(),
             "optimizer": optimizer.state_dict(),
             "grad_scaler": grad_scaler.state_dict(),
@@ -361,7 +383,7 @@ def train_vit_estonia(
     if epochs_without_improvement >= patience:
         log(f"early stopping: no val_loss improvement for {patience} epochs")
     log(f"finished after {len(history['loss'])} epochs, best val_loss {best_val_loss:.4f}")
-    log(f"Saved vision_transformer model to {model_path}")
+    log(f"Saved {model_name} model to {model_path}")
     log(f"Saved training history to {history_path}")
     return model_path
 
@@ -376,9 +398,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--patience", type=int, default=3)
-    parser.add_argument("--batch-size", type=int, default=64)
-    parser.add_argument("--learning-rate", type=float, default=LEARNING_RATE)
-    parser.add_argument("--weight-decay", type=float, default=WEIGHT_DECAY)
+    parser.add_argument("--model-name", choices=list(MODEL_DEFAULTS), default="vision_transformer")
+    parser.add_argument("--batch-size", type=int, help="default depends on --model-name")
+    parser.add_argument("--learning-rate", type=float, help="default depends on --model-name")
+    parser.add_argument("--weight-decay", type=float, help="default depends on --model-name")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
     train_vit_estonia(
@@ -386,6 +409,7 @@ def main(argv: list[str] | None = None) -> None:
         args.model_path,
         args.history_path,
         resume=args.resume,
+        model_name=args.model_name,
         epochs=args.epochs,
         patience=args.patience,
         batch_size=args.batch_size,

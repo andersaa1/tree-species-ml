@@ -3,7 +3,9 @@
 # Training options can be passed after the script, e.g.:
 #   sbatch scripts/train_transformer.sh --epochs 30 --patience 5 --max-pixels-per-stand 100
 # --model-name defaults to vision_transformer and --epochs to 40 (max; early stopping can end
-# training sooner). Pick a GPU type at submit time if needed:
+# training sooner). For the small per-date transformer, which trains from scratch:
+#   sbatch --time=04:00:00 scripts/train_transformer.sh --model-name temporal_transformer \
+#       --learning-rate 5e-4 --batch-size 1024 --epochs 100 --patience 10 Pick a GPU type at submit time if needed:
 #   sbatch --gres=gpu:a100-40g:1 scripts/train_transformer.sh
 # (types: tesla, a100-40g, a100-80g, h200-141g, b200-180g; Ampere+ GPUs train in bfloat16)
 #
@@ -43,9 +45,12 @@ VIT_WEIGHTS=$TORCH_HOME/hub/checkpoints/vit_b_16-c867db91.pth
 
 MODEL_ARGS=(--model-name vision_transformer)
 EPOCH_ARGS=(--epochs 40)
-for arg in "$@"; do
-    case $arg in
-        --model-name|--model-name=*) MODEL_ARGS=() ;;
+MODEL_NAME=vision_transformer
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case ${args[i]} in
+        --model-name) MODEL_ARGS=(); MODEL_NAME=${args[i + 1]:-} ;;
+        --model-name=*) MODEL_ARGS=(); MODEL_NAME=${args[i]#--model-name=} ;;
         --epochs|--epochs=*) EPOCH_ARGS=() ;;
     esac
 done
@@ -97,7 +102,7 @@ if [[ ! -f $SPLIT_FILE ]]; then
     echo "Reference split file not found: $SPLIT_FILE" >&2
     exit 1
 fi
-if [[ ! -f $VIT_WEIGHTS ]]; then
+if [[ $MODEL_NAME == vision_transformer && ! -f $VIT_WEIGHTS ]]; then
     echo "Pretrained weights not cached at $VIT_WEIGHTS; torchvision will try to download them." >&2
     echo "If this node has no internet, pre-download them on the login node (see script header)." >&2
 fi
@@ -117,7 +122,7 @@ fi
 
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
 
-echo "Training pixel transformer on $(hostname)"
+echo "Training $MODEL_NAME on $(hostname)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 echo "Processed pixels: $PROCESSED_DIR"
 echo "Reference split: $SPLIT_FILE"

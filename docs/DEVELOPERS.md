@@ -442,7 +442,24 @@ sbatch scripts/train_vit_estonia.sh --model-path outputs/models/<run>.pt --resum
 ```
 
 The Slurm log is `outputs/job_outputs/vit-estonia-<job-id>.out`; the accuracy
-and loss plots are made at the end. The saved model also stores the train
+and loss plots are made at the end.
+
+`--model-name temporal_transformer` trains a small transformer instead
+(`models/temporal_transformer.py`, about 0.5 M parameters): one token per date
+made from that date's 14 band values, a learned position per date, cloudy dates
+masked out of the attention, and the mean of the clear dates' outputs
+classified. This is the usual way to apply self-attention to pixel time series,
+and much cheaper than the ViT. Its defaults are batch size 1024, learning rate
+5e-4 and weight decay 0.01. Submit it with its own log and a 1-day limit:
+
+```bash
+sbatch scripts/train_temporal_transformer_estonia.sh
+```
+
+It is also registered in `MODEL_BUILDERS`, so the Subregion 2 pipeline can
+train it (`sbatch scripts/train_transformer.sh --model-name temporal_transformer
+--learning-rate 5e-4 --batch-size 1024`), and `evaluate_stands` loads it, so it
+can join the ensemble. The saved model also stores the train
 scaler and dates of the split files, which the Subregion 2 stand evaluation does
 not use: it refits the scaler on the Subregion 2 pixels.
 
