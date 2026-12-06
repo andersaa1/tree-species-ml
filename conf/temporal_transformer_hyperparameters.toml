@@ -1,0 +1,41 @@
+title = "temporal transformer hyperparameter configuration"
+
+# Optuna search for the small per-date transformer (models/temporal_transformer.py) on the
+# Subregion 2 pixels. Run on a GPU with:
+#   CONFIG_FILE=conf/temporal_transformer_hyperparameters.toml \
+#     sbatch --time=12:00:00 scripts/optimize_transformer_hyperparams.sh
+
+[training]
+model_name = "temporal_transformer"
+seed = 0
+# Upper limit; early stopping on the metric below usually ends a trial sooner
+epochs = 100
+batch_size = 1024
+patience = 10
+
+[optuna]
+# Macro F1 over the val pixels; each trial also early-stops on it and keeps its best weights.
+# For macro F1 over val stands (soft vote of each stand's pixels) use val_stand_macro_f1.
+# A new metric needs a new study_name: a study keeps the direction it was created with.
+study_name = "tree-species-temporal-transformer-f1"
+direction = "maximize"
+metric = "val_macro_f1"
+n_trials = 40
+storage = "sqlite:///outputs/optuna/tree_species.db"
+
+# Trained from scratch, so a higher learning-rate range than the fine-tuned ViT
+[optuna.search_space.learning_rate]
+kind = "float"
+low = 0.0001
+high = 0.003
+log = true
+
+[optuna.search_space.weight_decay]
+kind = "float"
+low = 0.0001
+high = 0.1
+log = true
+
+[optuna.search_space.batch_size]
+kind = "categorical"
+choices = [256, 512, 1024, 2048]

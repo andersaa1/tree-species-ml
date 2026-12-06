@@ -14,6 +14,7 @@ import optuna
 from tree_species.models.build_model import MODEL_BUILDERS, get_model_type
 from tree_species.models.model_type import ModelType
 from tree_species.models.train import (
+    EARLY_STOPPING_METRICS,
     PROCESSED_PIXEL_DIR,
     REFERENCE_SPLIT_FILE,
     _fit_cnn,
@@ -36,7 +37,14 @@ TRAINING_PARAMETERS = {
     "seed",
     "subregion",
 }
-METRIC_DIRECTIONS = {"val_accuracy": "maximize", "val_loss": "minimize"}
+METRIC_DIRECTIONS = {
+    "val_accuracy": "maximize",
+    "val_loss": "minimize",
+    # PyTorch models only: macro F1 over val pixels, or over val stands by soft voting
+    "val_macro_f1": "maximize",
+    "val_stand_macro_f1": "maximize",
+}
+F1_METRICS = {"val_macro_f1", "val_stand_macro_f1"}
 
 
 def _require_table(config: Mapping[str, Any], key: str) -> dict[str, Any]:
@@ -235,9 +243,10 @@ def optimize_hyperparameters(
         or metric not in METRIC_DIRECTIONS
         or METRIC_DIRECTIONS[metric] != direction
     ):
-        raise ValueError(
-            "[optuna].metric must be val_accuracy with maximize or val_loss with minimize"
-        )
+        pairs = ", ".join(f"{m} with {d}" for m, d in METRIC_DIRECTIONS.items())
+        raise ValueError(f"[optuna].metric and direction must be one of: {pairs}")
+    if metric in F1_METRICS and model_type is not ModelType.TRANSFORMER:
+        raise ValueError(f"{metric} is only recorded for the PyTorch transformers")
     if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 1:
         raise ValueError("[optuna].n_trials must be a positive integer")
     if not isinstance(storage_url, str):
@@ -317,6 +326,10 @@ def optimize_hyperparameters(
                 patience=current_parameters["patience"],
                 learning_rate=current_parameters["learning_rate"],
                 weight_decay=current_parameters["weight_decay"],
+                # Keep the weights that are best on the objective itself
+                early_stopping_metric=(
+                    metric if metric in EARLY_STOPPING_METRICS else "val_loss"
+                ),
             )
             metric_values = history.history.get(metric)
             if not metric_values:
