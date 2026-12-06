@@ -201,6 +201,13 @@ def train_cnn_estonia(
     )
     val_data = tf.data.Dataset.from_generator(validation_generator, output_signature=val_signature)
     model = build_model("pseudo_image", input_shape, seed=seed)
+    # Keras auto-enables XLA on GPUs; its V100 Conv2D backward compilation fails in this setup.
+    model.compile(
+        optimizer=model.optimizer,
+        loss=model.loss,
+        metrics=["accuracy"],
+        jit_compile=False,
+    )
     callbacks = [
         keras.callbacks.EarlyStopping(
             monitor="val_loss",
