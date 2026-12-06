@@ -9,7 +9,9 @@ accuracy, balanced accuracy, macro and weighted F1, and a per-class classificati
 
 import argparse
 import json
+import time
 import warnings
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +35,33 @@ DATA_DIR = PROJECT_ROOT.parent / "data"
 PROCESSED_PIXEL_DIR = DATA_DIR / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
 AGGREGATIONS = ("mean_proba", "majority")
+# Pixels per predict call, and the least time between two progress lines in the log
+PROGRESS_CHUNK = 8_192
+PROGRESS_SECONDS = 30
+
+
+def log(message: str) -> None:
+    """Timestamped progress line, flushed so it shows up in the Slurm log right away."""
+    print(f"[{datetime.now():%H:%M:%S}] {message}", flush=True)
+
+
+def predict_with_progress(predict: Any, X: np.ndarray, batch_size: int, name: str) -> np.ndarray:
+    """Predict in chunks, logging progress, speed and an ETA at most every PROGRESS_SECONDS."""
+    start = last_log = time.monotonic()
+    outputs = []
+    for chunk_start in range(0, len(X), PROGRESS_CHUNK):
+        outputs.append(predict(X[chunk_start : chunk_start + PROGRESS_CHUNK], batch_size))
+        done = min(chunk_start + PROGRESS_CHUNK, len(X))
+        now = time.monotonic()
+        if now - last_log >= PROGRESS_SECONDS or done == len(X):
+            last_log = now
+            elapsed = now - start
+            eta = elapsed / done * (len(X) - done)
+            log(
+                f"  {name}: predicted {done:,} / {len(X):,} pixels"
+                f" ({done / elapsed:,.0f} pixels/s, {elapsed:.0f} s, ETA {eta:.0f} s)"
+            )
+    return np.concatenate(outputs) if outputs else np.empty((0, len(CLASSES)))
 
 
 def aggregate_to_stands(
@@ -171,21 +200,37 @@ def load_predictor(model_path: str | Path) -> Any:
         # Imported without keras: importing torch after TensorFlow aborts (see build_model.py)
         import torch
 
-        from tree_species.models.vision_transformer import build_vision_transformer
+        from tree_species.models.torch_models import TORCH_MODELS, build_torch_model
 
         checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
         if tuple(checkpoint["classes"]) != CLASSES:
             raise ValueError(f"{model_path} was trained on classes {checkpoint['classes']}")
-        if checkpoint["model_name"] != "vision_transformer":
-            raise ValueError(f"Unsupported PyTorch model {checkpoint['model_name']!r}")
+        model_name = checkpoint["model_name"]
+        if model_name not in TORCH_MODELS:
+            raise ValueError(f"Unsupported PyTorch model {model_name!r}")
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model = build_vision_transformer(checkpoint["input_shape"], pretrained=False)
+        # Mixed precision as in training: bfloat16 on Ampere+ GPUs, float16 on older ones (V100)
+        amp_dtype = None
+        if device.type == "cuda":
+            major, _ = torch.cuda.get_device_capability(device)
+            amp_dtype = torch.bfloat16 if major >= 8 else torch.float16
+            log(f"predicting on GPU {torch.cuda.get_device_name(device)} ({amp_dtype})")
+        else:
+            log(f"WARNING: no GPU, predicting with {model_name} on CPU; this can take hours")
+        model = build_torch_model(model_name, checkpoint["input_shape"], pretrained=False)
         model.load_state_dict(checkpoint["state_dict"])
         model.to(device).eval()
 
         def predict(X: np.ndarray, batch_size: int) -> np.ndarray:
             outputs = []
-            with torch.inference_mode():
+            with (
+                torch.inference_mode(),
+                torch.autocast(
+                    device.type,
+                    dtype=amp_dtype or torch.float32,
+                    enabled=amp_dtype is not None,
+                ),
+            ):
                 for start in range(0, len(X), batch_size):
                     batch = torch.from_numpy(X[start : start + batch_size]).to(device)
                     outputs.append(torch.softmax(model(batch).float(), dim=1).cpu().numpy())
@@ -206,7 +251,7 @@ def evaluate_stands(
     subregion: str = "Subregion2",
     max_pixels_per_stand: int | None = None,
     seed: int = 0,
-    batch_size: int = 1024,
+    batch_size: int = 256,
 ) -> dict[str, dict[str, Any]]:
     """Predict every pixel of the chosen splits and score the model per stand.
 
@@ -223,18 +268,31 @@ def evaluate_stands(
     if not splits_to_evaluate or unknown:
         raise ValueError(f"splits_to_evaluate must be a non-empty subset of {list(SPLITS)}")
 
+    log(f"loading model {model_path}")
     predict = load_predictor(model_path)
+    log(f"loading pixel tiles from {processed_dir}")
     pixels = load_pixel_tiles(processed_dir)
+    tiles = pixels.labels["tile"].nunique()
+    log(f"  {len(pixels.labels):,} pixels from {tiles} tiles, {len(pixels.dates)} dates")
     pixels = add_reference_split(pixels, split_file, subregion=subregion)
+    log("encoding train/val/test inputs (band scaler fitted on the training pixels)")
     splits, _ = build_cnn_splits(pixels, max_pixels_per_stand=max_pixels_per_stand, seed=seed)
+    for split_name, split in splits.items():
+        stand_count = split.labels["id"].nunique()
+        log(f"  {split_name}: {len(split.labels):,} pixels, {stand_count:,} stands")
 
     results = {}
     for split_name in splits_to_evaluate:
         split = splits[split_name]
-        probabilities = predict(split.X, batch_size)
+        log(f"predicting {split_name}")
+        probabilities = predict_with_progress(predict, split.X, batch_size, split_name)
         stands = aggregate_to_stands(split.labels, probabilities, aggregation)
         summary, per_class, matrix = stand_metrics(stands["target"], stands["predicted"])
         summary["n_pixels"] = int(len(split.labels))
+        log(
+            f"  {split_name}: stand accuracy {summary['accuracy']:.3f},"
+            f" macro F1 {summary['macro_f1']:.3f}"
+        )
         results[split_name] = {
             "summary": summary,
             "per_class": per_class,
@@ -292,7 +350,7 @@ def main(argv: list[str] | None = None) -> None:
         "--max-pixels-per-stand", type=int, help="same training pixel cap as the model run"
     )
     parser.add_argument("--seed", type=int, default=0, help="same cap seed as the model run")
-    parser.add_argument("--batch-size", type=int, default=1024)
+    parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument(
         "--output-dir", type=Path, help="where to save results (default: next to the model)"
     )
