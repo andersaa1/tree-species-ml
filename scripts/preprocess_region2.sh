@@ -1,5 +1,5 @@
 #!/bin/bash -l
-# Extract labelled stand pixels from the seven Sentinel-2 tiles that overlap Subregion 2, one array
+# Extract labelled stand pixels from the 17 Sentinel-2 tiles that overlap Subregion 2, one array
 # task per tile (src/preproccessing/filter_and_annotate_pixels.py). Submit from anywhere, no options
 # needed:
 #
@@ -12,16 +12,23 @@
 #SBATCH --time=01:00:00
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=8G
-#SBATCH --array=0-6
+#SBATCH --array=0-16
 #SBATCH --output=/gpfs/helios/projects/forest-species-ml26/tree-species-ml/outputs/job_outputs/preprocess-region2-%A_%a.out
 
 set -euo pipefail
 unset PYTHONHOME PYTHONPATH PYTHONUSERBASE
 
-# The Subregion 2 tiles of scripts/download_sentinel2_tiles.py plus the two national 25 km grid
-# tiles that overlap Subregion 2. e511_n6506 overlaps t49_pilot; load_pixel_tiles drops the
-# pixels extracted twice. Keep --array above at 0 to (number of tiles - 1).
-TILES=(t49_pilot t50 t51 t60 t64 e486_n6456 e511_n6506)
+# The Subregion 2 tiles of scripts/download_sentinel2_tiles.py plus the national 25 km grid tiles
+# that hold Subregion 2 stands. The five t* tiles alone cover only ~35 % of the subregion (the
+# western strip and northern edge were missing, ~3,400 stands incl. 536 thesis test stands).
+# Overlapping tiles (e.g. e511_n6506 and t49_pilot) are fine: load_pixel_tiles drops the pixels
+# extracted twice. Keep --array above at 0 to (number of tiles - 1).
+TILES=(
+    t49_pilot t50 t51 t60 t64
+    e486_n6456 e511_n6506
+    e486_n6556 e461_n6531 e461_n6481 e511_n6481 e461_n6506
+    e461_n6556 e511_n6456 e511_n6581 e461_n6456 e486_n6581
+)
 N_DATES=26
 
 PROJECT_BASE=/gpfs/helios/projects/forest-species-ml26
