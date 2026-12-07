@@ -96,9 +96,11 @@ model comparison.
 
 `scripts/preprocess_region2.sh` runs
 `src/preproccessing/filter_and_annotate_pixels.py` on the Rocket cluster for the
-seven tiles under `data/sentinel2_tiles/` that overlap Subregion 2 (`t49_pilot`,
-`t50`, `t51`, `t60`, `t64`, and the national grid tiles `e486_n6456` and
-`e511_n6506`), as a Slurm array with one task per tile. For the whole of Estonia
+17 tiles under `data/sentinel2_tiles/` that overlap Subregion 2 (`t49_pilot`,
+`t50`, `t51`, `t60`, `t64`, and the national grid tiles that hold Subregion 2
+stands, listed in the script), as a Slurm array with one task per tile. The five
+`t*` tiles cover only about a third of the subregion, so the national tiles are
+needed for the full thesis split (all 1,510 test stands). For the whole of Estonia
 use `scripts/preprocess_estonia.sh` instead. If tiles overlap, `load_pixel_tiles`
 keeps each pixel (same stand `id`, `x`, `y`) only once.
 
