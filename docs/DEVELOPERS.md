@@ -455,6 +455,19 @@ Open the local URL printed by the dashboard (normally
 `http://localhost:8080/`). The study name includes the model name so searches
 for different architectures remain separate.
 
+### Building the Estonia pixel split
+
+After `scripts/preprocess_estonia.sh` finishes, build the model-ready splits with:
+
+```bash
+sbatch scripts/split_pixels_estonia.sh
+```
+Set `THESIS_CLEARCUT_FILE` (`data/4_feature_tables/stands_overlapping_clearcuts_over20pct.csv`) to make sure the test set stand count matches thesis' one of 1510. Otherwise a difference will emergence due to preprocessing using a different clear-cut list for whole of Estonia and removing unusable pixels (cloudy, no clear observation).
+The output's `test_stands.csv` lists the full set and flags stands with usable pixels. 
+ `meta.json` records cohort, evaluable, and missing-pixel counts. 
+This does not change Train/validation assignment.
+The job refuses to overwrite an existing output directory; remove it before rebuilding.
+
 ### Training the vision transformer on all of Estonia
 
 `tree_species.models.train_vit_estonia` fine-tunes the ViT on the pixels of all
