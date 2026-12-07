@@ -1,5 +1,5 @@
 #!/bin/bash -l
-# Train the Estonia-wide pseudo-image CNN using memory-mapped pixel splits. Submit from the
+# Train an Estonia-wide CNN using memory-mapped pixel splits. Submit from the
 # repository root with: sbatch scripts/train_cnn.sh
 # Training options can be passed after the script, e.g.:
 #   sbatch scripts/train_cnn.sh --epochs 20 --patience 3 --batch-size 64
@@ -57,7 +57,7 @@ for file in meta.json train_X.npy train_labels.csv val_X.npy val_labels.csv test
     fi
 done
 
-echo "Training Estonia-wide pseudo-image CNN on $(hostname)"
+echo "Training Estonia-wide CNN on $(hostname)"
 if ! nvidia-smi --query-gpu=name,memory.total --format=csv,noheader; then
     echo "No usable NVIDIA GPU is visible to this Slurm job." >&2
     echo "Check the GPU partition and --gres request before retrying." >&2
@@ -143,7 +143,7 @@ srun "$PYTHON" -m tree_species.models.train_cnn_estonia \
     "${TRAIN_ARGS[@]}" \
     "$@" | tee "$TRAIN_LOG"
 
-MODEL_PATH=$(sed -n 's/^.*Saved pseudo_image Estonia model to //p' "$TRAIN_LOG" | tail -n 1)
+MODEL_PATH=$(sed -n 's/^.*Saved .* Estonia model to //p' "$TRAIN_LOG" | tail -n 1)
 if [[ -z $MODEL_PATH || ! -f $MODEL_PATH ]]; then
     echo "Could not determine the saved model path from the training log." >&2
     exit 1
