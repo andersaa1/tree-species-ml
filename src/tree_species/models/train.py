@@ -10,6 +10,12 @@ from uuid import uuid4
 import keras
 import numpy as np
 
+from tree_species.data.oversampling import (
+    DEFAULT_MAX_OVERSAMPLING_FACTOR,
+    DEFAULT_OVERSAMPLING_ALPHA,
+    class_sampling_factors,
+    sample_class_aware_indices,
+)
 from tree_species.data.pixels import add_reference_split, load_pixel_tiles
 from tree_species.features.pixels import CLASSES, build_cnn_splits
 from tree_species.models.build_model import MODEL_BUILDERS, build_model, get_model_type
@@ -74,6 +80,44 @@ def _prepare_cnn_data(
     return train_split, val_split, class_weight
 
 
+class _ClassAwareBatches(keras.utils.PyDataset):
+    """Draw a fresh, fixed-length class-aware sample schedule for each epoch."""
+
+    def __init__(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        batch_size: int,
+        class_factors: np.ndarray,
+        seed: int,
+    ) -> None:
+        super().__init__()
+        self.X = X
+        self.y = y
+        self.batch_size = batch_size
+        self.class_factors = class_factors
+        self.seed = seed
+        self.epoch = 0
+        self.indices = np.empty(0, dtype=np.int64)
+        self._resample()
+
+    def __len__(self) -> int:
+        return (len(self.y) + self.batch_size - 1) // self.batch_size
+
+    def __getitem__(self, batch_index: int) -> tuple[np.ndarray, np.ndarray]:
+        start = batch_index * self.batch_size
+        indices = self.indices[start : start + self.batch_size]
+        return self.X[indices], self.y[indices]
+
+    def on_epoch_end(self) -> None:
+        self._resample()
+
+    def _resample(self) -> None:
+        rng = np.random.default_rng([self.seed, self.epoch])
+        self.indices = sample_class_aware_indices(self.y, self.class_factors, rng)
+        self.epoch += 1
+
+
 def _fit_cnn(
     model_name: str,
     train_split: Any,
@@ -84,23 +128,47 @@ def _fit_cnn(
     epochs: int,
     batch_size: int,
     patience: int,
+    oversample: bool = False,
 ) -> tuple[Any, Any]:
     model = build_model(model_name, tuple(train_split.X.shape[1:]), seed=seed)
-    history = model.fit(
-        train_split.X,
-        train_split.y,
-        validation_data=(val_split.X, val_split.y),
-        epochs=epochs,
-        batch_size=batch_size,
-        class_weight=class_weight,
-        callbacks=[
-            keras.callbacks.EarlyStopping(
-                monitor="val_loss",
-                patience=patience,
-                restore_best_weights=True,
-            )
-        ],
-    )
+    callbacks = [
+        keras.callbacks.EarlyStopping(
+            monitor="val_loss",
+            patience=patience,
+            restore_best_weights=True,
+        )
+    ]
+    if oversample:
+        class_factors = class_sampling_factors(
+            train_split.y,
+            num_classes=len(CLASSES),
+            alpha=DEFAULT_OVERSAMPLING_ALPHA,
+            max_oversampling_factor=DEFAULT_MAX_OVERSAMPLING_FACTOR,
+        )
+        train_data = _ClassAwareBatches(
+            train_split.X,
+            train_split.y,
+            batch_size,
+            class_factors,
+            seed,
+        )
+        history = model.fit(
+            train_data,
+            validation_data=(val_split.X, val_split.y),
+            epochs=epochs,
+            callbacks=callbacks,
+            shuffle=False,
+        )
+    else:
+        history = model.fit(
+            train_split.X,
+            train_split.y,
+            validation_data=(val_split.X, val_split.y),
+            epochs=epochs,
+            batch_size=batch_size,
+            class_weight=class_weight,
+            callbacks=callbacks,
+        )
     return model, history
 
 
@@ -322,6 +390,7 @@ def train_cnn(
     epochs: int = 150,
     batch_size: int = 64,
     patience: int = 15,
+    oversample: bool = False,
 ) -> tuple[Any, Any]:
     """Prepare data, train with validation-based early stopping, and save the best model."""
     _validate_training_parameters(epochs, batch_size, patience)
@@ -346,6 +415,7 @@ def train_cnn(
         epochs=epochs,
         batch_size=batch_size,
         patience=patience,
+        oversample=oversample,
     )
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -454,6 +524,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--patience", type=int, default=15)
     parser.add_argument(
+        "--oversample",
+        action="store_true",
+        help="resample training pixels by class instead of using class-weighted loss (CNNs only)",
+    )
+    parser.add_argument(
         "--learning-rate",
         type=float,
         help="AdamW learning rate for vision_transformer (default 1e-4).",
@@ -482,6 +557,8 @@ def main(argv: list[str] | None = None) -> None:
     }
     model_type = get_model_type(args.model_name)
     if model_type is ModelType.TRANSFORMER:
+        if args.oversample:
+            parser.error("--oversample currently applies only to CNN models")
         model_path, history_path = _resolve_output_paths(
             args.model_name, args.model_path, args.history_path, suffix=".pt"
         )
@@ -516,6 +593,7 @@ def main(argv: list[str] | None = None) -> None:
             model_path,
             history_path,
             **common,
+            oversample=args.oversample,
         )
     print(f"Saved {args.model_name} model to {model_path}")
     print(f"Saved training history to {history_path}")

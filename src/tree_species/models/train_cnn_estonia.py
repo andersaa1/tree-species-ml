@@ -10,6 +10,12 @@ from uuid import uuid4
 
 import numpy as np
 
+from tree_species.data.oversampling import (
+    DEFAULT_MAX_OVERSAMPLING_FACTOR,
+    DEFAULT_OVERSAMPLING_ALPHA,
+    class_sampling_factors,
+    sample_class_aware_indices,
+)
 from tree_species.data.split_files import SavedSplit, open_split
 from tree_species.features.pixels import CLASSES, class_weights, encode_pixels
 
@@ -46,10 +52,11 @@ def shuffled_batches(
     sample_weights: np.ndarray,
     *,
     labels: np.ndarray | None = None,
+    class_factors: np.ndarray | None = None,
     block_rows: int = BLOCK_ROWS,
     blocks_per_buffer: int = BLOCKS_PER_BUFFER,
 ) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """Yield every row once, shuffling rows within groups of sequential disk blocks."""
+    """Yield block-shuffled batches, optionally resampling classes within each read buffer."""
     y = split.y if labels is None else labels
     starts = np.arange(0, len(split), block_rows)
     rng.shuffle(starts)
@@ -59,7 +66,10 @@ def shuffled_batches(
         raw = np.concatenate(
             [np.asarray(split.X[s : min(s + block_rows, len(split))]) for s in group]
         )
-        order = rng.permutation(len(rows))
+        if class_factors is None:
+            order = rng.permutation(len(rows))
+        else:
+            order = sample_class_aware_indices(y[rows], class_factors, rng)
         for batch_start in range(0, len(order), batch_size):
             pick = order[batch_start : batch_start + batch_size]
             batch_y = y[rows[pick]]
@@ -127,8 +137,9 @@ def train_cnn_estonia(
     seed: int = 0,
     expected_split_file: str = EXPECTED_SPLIT_FILE,
     model_name: str = "pseudo_image",
+    oversample: bool = False,
 ) -> Path:
-    """Train a registered Estonia-wide CNN with weighted loss and val-loss early stopping."""
+    """Train an Estonia-wide CNN with optional class-aware sampling and val-loss early stopping."""
     import keras
     import tensorflow as tf
 
@@ -160,15 +171,39 @@ def train_cnn_estonia(
 
     train_y = train.y
     val_y = val.y
-    weights = class_weights(train_y)
+    class_factors = None
+    if oversample:
+        class_factors = class_sampling_factors(
+            train_y,
+            num_classes=len(CLASSES),
+            alpha=DEFAULT_OVERSAMPLING_ALPHA,
+            max_oversampling_factor=DEFAULT_MAX_OVERSAMPLING_FACTOR,
+        )
+        weights = np.ones(len(CLASSES), dtype=np.float32)
+    else:
+        weights = class_weights(train_y)
     log(f"split dir: {split_dir} (split file {Path(meta['split_file']).name})")
     log(f"train: {len(train):,} pixels, {train.labels['id'].nunique():,} stands")
     log(f"val: {len(val):,} pixels, {val.labels['id'].nunique():,} stands")
     log(f"input shape {input_shape}, classes {CLASSES}")
     log(f"training up to {epochs} epochs (patience {patience}), batch size {batch_size}")
-    log(
-        "class weights: " + ", ".join(f"{c} {w:.2f}" for c, w in zip(CLASSES, weights, strict=True))
-    )
+    if oversample:
+        log(
+            "class-aware resampling "
+            f"(alpha {DEFAULT_OVERSAMPLING_ALPHA}, cap {DEFAULT_MAX_OVERSAMPLING_FACTOR:g}); "
+            "training metrics reflect the resampled batches"
+        )
+        log(
+            "class oversampling factors: "
+            + ", ".join(
+                f"{c} {factor:.2f}" for c, factor in zip(CLASSES, class_factors, strict=True)
+            )
+        )
+    else:
+        log(
+            "class weights: "
+            + ", ".join(f"{c} {w:.2f}" for c, w in zip(CLASSES, weights, strict=True))
+        )
 
     train_signature = (
         tf.TensorSpec((None, *input_shape), tf.float32),
@@ -192,6 +227,7 @@ def train_cnn_estonia(
                 rng,
                 weights,
                 labels=train_y,
+                class_factors=class_factors,
                 block_rows=block_rows,
                 blocks_per_buffer=blocks_per_buffer,
             )
@@ -267,6 +303,14 @@ def train_cnn_estonia(
         "epochs_completed": len(history.epoch),
         "patience": patience,
         "batch_size": batch_size,
+        "oversampling": (
+            {
+                "alpha": DEFAULT_OVERSAMPLING_ALPHA,
+                "max_oversampling_factor": DEFAULT_MAX_OVERSAMPLING_FACTOR,
+            }
+            if oversample
+            else None
+        ),
         "started_at": started_at.isoformat(),
         "finished_at": datetime.now(UTC).isoformat(),
     }
@@ -296,6 +340,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--patience", type=int, default=3)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--oversample",
+        action="store_true",
+        help="resample training pixels by class instead of using class-weighted loss",
+    )
     args = parser.parse_args(argv)
     train_cnn_estonia(
         args.split_dir,
@@ -306,6 +355,7 @@ def main(argv: list[str] | None = None) -> None:
         batch_size=args.batch_size,
         seed=args.seed,
         model_name=args.model_name,
+        oversample=args.oversample,
     )
 
 

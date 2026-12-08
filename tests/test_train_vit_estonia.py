@@ -1,6 +1,10 @@
 import numpy as np
 import pytest
 
+from tree_species.data.oversampling import (
+    class_sampling_factors,
+    sample_class_aware_indices,
+)
 from tree_species.features.pixels import CLASSES, BandScaler
 from tree_species.models.train_vit_estonia import (
     class_weights,
@@ -73,3 +77,45 @@ def test_class_weights_balance_present_classes_and_ignore_absent():
     assert weights.shape == (len(CLASSES),)
     np.testing.assert_allclose(weights[:2], [4 / (2 * 3), 4 / (2 * 1)])
     np.testing.assert_array_equal(weights[2:], 1)
+
+
+def test_class_sampling_factors_are_smoothed_capped_and_ignore_absent_classes():
+    y = np.array([0] * 10_000 + [1] * 100 + [2])
+
+    factors = class_sampling_factors(y, num_classes=4)
+
+    np.testing.assert_allclose(factors, [1, 1, 8, 1])
+
+
+def test_class_aware_sampling_keeps_buffer_size_and_raises_rare_class_frequency():
+    y = np.array([0] * 1_000 + [1] * 250 + [2] * 10)
+    factors = class_sampling_factors(y, num_classes=3)
+
+    picks = sample_class_aware_indices(y, factors, np.random.default_rng(42))
+    sampled_labels = y[picks]
+
+    assert len(picks) == len(y)
+    assert picks.min() >= 0
+    assert picks.max() < len(y)
+    assert np.count_nonzero(sampled_labels == 2) > np.count_nonzero(y == 2)
+
+
+def test_shuffled_batches_class_oversampling_keeps_epoch_length_and_label_alignment():
+    split = _Split(80)
+    split.y = np.array([0] * 60 + [1] * 20)
+    factors = class_sampling_factors(split.y, num_classes=2)
+    batches = list(
+        shuffled_batches(
+            split,
+            8,
+            np.random.default_rng(0),
+            block_rows=10,
+            blocks_per_buffer=2,
+            class_factors=factors,
+        )
+    )
+    values = np.concatenate([X[:, 0, 0, 0] for X, _ in batches]).astype(int)
+    labels = np.concatenate([y for _, y in batches])
+
+    assert len(values) == len(split)
+    np.testing.assert_array_equal(labels, split.y[values])

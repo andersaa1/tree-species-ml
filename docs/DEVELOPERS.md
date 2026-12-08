@@ -170,7 +170,9 @@ available names. The selected name prefixes default filenames. Use
 override paths; training stops rather than replacing an existing file at an
 explicit output path. Training settings such as `--epochs`,
 `--batch-size`, `--patience`, `--seed`, and `--max-pixels-per-stand` are also
-available as command-line options.
+available as command-line options. For CNN models, `--oversample` enables
+online class-aware sampling in place of class-weighted loss; it keeps the
+number of training samples per epoch fixed and leaves validation data unchanged.
 
 The `temporal` model treats each date as a time step and flattens that date's
 band and encoding channels into features for 1D convolutions. It is intended
@@ -243,7 +245,8 @@ search job is writing to the database (the dashboard can also delete studies, so
 do not use those buttons unless you mean to).
 
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
-`sbatch scripts/train_cnn.sh --model-name tempcnn --epochs 20`. The Estonia-wide CNN trainer supports
+`sbatch scripts/train_cnn.sh --model-name tempcnn --epochs 20 --oversample`.
+The same option works for `pseudo_image`. The Estonia-wide CNN trainer supports
 `pseudo_image` (default) and `tempcnn`. TempCNN follows [Pelletier et al.](https://arxiv.org/abs/1811.10166):
 three temporal Conv1D layers (64 filters, kernel size 5), a 256-unit dense layer, batch normalization,
 0.5 dropout, and L2 regularization at 1e-6. Training reports accuracy and

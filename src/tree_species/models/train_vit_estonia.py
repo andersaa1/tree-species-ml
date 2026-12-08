@@ -32,6 +32,12 @@ from uuid import uuid4
 
 import numpy as np
 
+from tree_species.data.oversampling import (
+    DEFAULT_MAX_OVERSAMPLING_FACTOR,
+    DEFAULT_OVERSAMPLING_ALPHA,
+    class_sampling_factors,
+    sample_class_aware_indices,
+)
 from tree_species.data.split_files import SavedSplit, open_split
 from tree_species.features.pixels import CLASSES, encode_pixels
 
@@ -71,8 +77,9 @@ def shuffled_batches(
     *,
     block_rows: int = BLOCK_ROWS,
     blocks_per_buffer: int = BLOCKS_PER_BUFFER,
+    class_factors: np.ndarray | None = None,
 ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-    """Encoded (X, y) batches covering every train row once, in block-shuffled order."""
+    """Yield block-shuffled batches, optionally resampling classes within each read buffer."""
     n = len(split)
     y = split.y
     starts = np.arange(0, n, block_rows)
@@ -82,7 +89,10 @@ def shuffled_batches(
         group = np.sort(starts[i : i + blocks_per_buffer])
         rows = np.concatenate([np.arange(s, min(s + block_rows, n)) for s in group])
         X = np.concatenate([np.asarray(split.X[s : min(s + block_rows, n)]) for s in group])
-        order = rng.permutation(len(rows))
+        if class_factors is None:
+            order = rng.permutation(len(rows))
+        else:
+            order = sample_class_aware_indices(y[rows], class_factors, rng)
         for b in range(0, len(order), batch_size):
             pick = order[b : b + batch_size]
             yield encode_pixels(X[pick], split.dates, split.scaler), y[rows[pick]]
@@ -157,8 +167,9 @@ def train_vit_estonia(
     seed: int = 0,
     pretrained: bool = True,
 ) -> Path:
-    """Train model_name with AdamW, class-weighted loss and val_loss early stopping.
+    """Train model_name with AdamW and val_loss early stopping.
 
+    Temporal-transformer training uses class-aware oversampling; other models use class weights.
     Returns the path of the best model (.pt, same format as train.py's vision transformer).
     """
     import torch
@@ -221,8 +232,40 @@ def train_vit_estonia(
     log(f"model: {model_name}, {n_parameters:,} parameters")
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
     grad_scaler = torch.amp.GradScaler(device.type, enabled=amp_dtype == torch.float16)
-    weights = torch.tensor(class_weights(train.y), dtype=torch.float32, device=device)
-    log("class weights: " + ", ".join(f"{c} {w:.2f}" for c, w in zip(CLASSES, weights.tolist())))
+    class_factors = None
+    weights = None
+    if model_name == "temporal_transformer":
+        class_factors = class_sampling_factors(
+            train.y,
+            num_classes=len(CLASSES),
+            alpha=DEFAULT_OVERSAMPLING_ALPHA,
+            max_oversampling_factor=DEFAULT_MAX_OVERSAMPLING_FACTOR,
+        )
+        log(
+            "class-aware resampling "
+            f"(alpha {DEFAULT_OVERSAMPLING_ALPHA}, cap {DEFAULT_MAX_OVERSAMPLING_FACTOR:g}); "
+            "training metrics reflect the resampled batches"
+        )
+        log(
+            "class oversampling factors: "
+            + ", ".join(
+                f"{c} {factor:.2f}" for c, factor in zip(CLASSES, class_factors, strict=True)
+            )
+        )
+    else:
+        weights = torch.tensor(class_weights(train.y), dtype=torch.float32, device=device)
+        log(
+            "class weights: "
+            + ", ".join(f"{c} {w:.2f}" for c, w in zip(CLASSES, weights.tolist(), strict=True))
+        )
+
+    sampling_config = {
+        "mode": "class_aware" if class_factors is not None else "class_weighted",
+        "alpha": DEFAULT_OVERSAMPLING_ALPHA if class_factors is not None else None,
+        "max_oversampling_factor": (
+            DEFAULT_MAX_OVERSAMPLING_FACTOR if class_factors is not None else None
+        ),
+    }
 
     history: dict[str, list[float]] = {
         "loss": [],
@@ -240,6 +283,16 @@ def train_vit_estonia(
         if resumed_name != model_name:
             raise ValueError(
                 f"{last_path} is a {resumed_name} run; pass --model-name {resumed_name}"
+            )
+        legacy_sampling_config = {
+            "mode": "class_weighted",
+            "alpha": None,
+            "max_oversampling_factor": None,
+        }
+        if state.get("sampling", legacy_sampling_config) != sampling_config:
+            raise ValueError(
+                f"{last_path} uses a different training sampling strategy; "
+                "start a new run with a different --model-path"
             )
         model.load_state_dict(state["state_dict"])
         optimizer.load_state_dict(state["optimizer"])
@@ -268,11 +321,14 @@ def train_vit_estonia(
         correct = torch.zeros((), device=device, dtype=torch.long)
         seen = 0
         start = last_report = time.monotonic()
-        for X_np, y_np in shuffled_batches(train, batch_size, rng):
+        for X_np, y_np in shuffled_batches(train, batch_size, rng, class_factors=class_factors):
             X, y = to_device(X_np, y_np)
             with autocast():
                 logits = model(X)
-            loss = (F.cross_entropy(logits.float(), y, reduction="none") * weights[y]).mean()
+            losses = F.cross_entropy(logits.float(), y, reduction="none")
+            if weights is not None:
+                losses = losses * weights[y]
+            loss = losses.mean()
             optimizer.zero_grad(set_to_none=True)
             grad_scaler.scale(loss).backward()
             grad_scaler.step(optimizer)
@@ -335,6 +391,7 @@ def train_vit_estonia(
         "split_file": meta["split_file"],
         "learning_rate": learning_rate,
         "weight_decay": weight_decay,
+        "sampling": sampling_config,
     }
 
     for epoch in range(len(history["loss"]), epochs):
@@ -376,6 +433,7 @@ def train_vit_estonia(
             "history": history,
             "best_val_loss": best_val_loss,
             "epochs_without_improvement": epochs_without_improvement,
+            "sampling": sampling_config,
         }
         _atomic_save(lambda tmp, last=last: torch.save(last, tmp), last_path)
         _write_history(history, history_path)

@@ -4,9 +4,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tree_species.data.oversampling import class_sampling_factors
 from tree_species.data.split_files import SavedSplit
 from tree_species.evaluation.evaluate_cnn_estonia import predict_saved_split
 from tree_species.features.pixels import CLASSES, BandScaler, class_weights
+from tree_species.models import train
 from tree_species.models.train_cnn_estonia import (
     _validate_split_dir,
     sequential_batches,
@@ -63,6 +65,55 @@ def test_shuffled_batches_cover_rows_once_and_keep_labels_aligned(
     np.testing.assert_array_equal(labels, values.astype(np.int64) % len(CLASSES))
     np.testing.assert_array_equal(row_weights, weights[labels])
     assert all(X.shape[1:] == (3, 14, 3) for X, _, _ in batches)
+
+
+def test_shuffled_batches_oversample_without_changing_epoch_size_or_alignment():
+    split = _Split(80)
+    labels = np.tile(np.array([0, 0, 0, 1]), 20)
+    factors = class_sampling_factors(labels, num_classes=len(CLASSES))
+    sample_weights = np.ones(len(CLASSES), dtype=np.float32)
+    batches = list(
+        shuffled_batches(
+            split,
+            8,
+            np.random.default_rng(42),
+            sample_weights,
+            labels=labels,
+            class_factors=factors,
+            block_rows=10,
+            blocks_per_buffer=2,
+        )
+    )
+    values = np.concatenate([X[:, 0, 0, 0] for X, _, _ in batches]).astype(int)
+    sampled_labels = np.concatenate([batch_y for _, batch_y, _ in batches])
+    sampled_weights = np.concatenate([weight for _, _, weight in batches])
+
+    assert len(values) == len(split)
+    np.testing.assert_array_equal(sampled_labels, labels[values])
+    np.testing.assert_array_equal(sampled_weights, np.ones(len(split)))
+    assert np.count_nonzero(sampled_labels == 1) > np.count_nonzero(labels == 1)
+
+
+def test_in_memory_cnn_batches_resample_each_epoch_without_growing_dataset():
+    labels = np.tile(np.array([0, 0, 0, 1]), 20)
+    X = np.arange(len(labels), dtype=np.float32)[:, None]
+    factors = class_sampling_factors(labels, num_classes=2)
+    batches = train._ClassAwareBatches(X, labels, 8, factors, seed=3)
+
+    first_epoch = [batches[index] for index in range(len(batches))]
+    first_values = np.concatenate([X_batch[:, 0] for X_batch, _ in first_epoch]).astype(int)
+    first_labels = np.concatenate([y_batch for _, y_batch in first_epoch])
+    batches.on_epoch_end()
+    second_epoch = [batches[index] for index in range(len(batches))]
+    second_values = np.concatenate([X_batch[:, 0] for X_batch, _ in second_epoch]).astype(int)
+    second_labels = np.concatenate([y_batch for _, y_batch in second_epoch])
+
+    assert len(batches) == 10
+    assert len(first_labels) == len(labels)
+    assert len(second_labels) == len(labels)
+    np.testing.assert_array_equal(first_labels, labels[first_values])
+    np.testing.assert_array_equal(second_labels, labels[second_values])
+    assert not np.array_equal(first_labels, second_labels)
 
 
 def test_sequential_batches_preserve_saved_row_order():
