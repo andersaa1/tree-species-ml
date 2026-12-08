@@ -42,7 +42,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-TOKEN_URL = "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
+TOKEN_URL = (
+    "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
+)
 PROCESS_URL = "https://sh.dataspace.copernicus.eu/api/v1/process"
 
 # Most-forested tiles of the partner's Subregion 2 tiling grid (EPSG:3301),
@@ -263,10 +265,8 @@ def request_tile(account: Account, payload: bytes, part_path: Path) -> None:
             raise RuntimeError(f"Response is not a TIFF: {part_path.read_bytes()[:300]!r}")
 
 
-def download_date(
-    accounts: list[Account], bbox: tuple[float, float, float, float], date_str: str, out_tif: Path
-) -> None:
-    payload = make_payload(bbox, date_str)
+def download_date(accounts: list[Account], payload: bytes, date_str: str, out_tif: Path) -> None:
+    """Download one Process API request to out_tif, switching accounts and retrying."""
     part_path = out_tif.with_suffix(".tif.part")
     attempt = 0
     while True:
@@ -352,7 +352,7 @@ def main() -> int:
                 continue
             print(f"[{i}/{len(DATES)}] {date_str}", flush=True)
             try:
-                download_date(accounts, TILES[tile], date_str, out_tif)
+                download_date(accounts, make_payload(TILES[tile], date_str), date_str, out_tif)
             except NoAccountsLeft:
                 print("\nAll accounts are out of processing units. Add another account to")
                 print("the env file or wait for the monthly reset, then rerun.")
