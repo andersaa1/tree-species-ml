@@ -7,6 +7,7 @@
 
 # Usage (from the repo root on the cluster):
 #   sbatch scripts/download_sentinel2_tiles.sbatch t64 t60
+#   sbatch scripts/download_sentinel2_tiles.sbatch estonia   # the rest of Estonia, most stands first
 # Keep .env readable only by you: chmod 600 .env
 
 module load python 2>/dev/null || true
