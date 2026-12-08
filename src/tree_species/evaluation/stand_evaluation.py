@@ -188,7 +188,12 @@ def load_predictor(model_path: str | Path) -> Any:
     if model_path.suffix == ".keras":
         import keras
 
-        model = keras.models.load_model(model_path)
+        from tree_species.models.build_model import SparseMacroF1
+
+        model = keras.models.load_model(
+            model_path,
+            custom_objects={"tree_species>SparseMacroF1": SparseMacroF1},
+        )
 
         def predict(X: np.ndarray, batch_size: int) -> np.ndarray:
             # The Keras models end in a softmax layer

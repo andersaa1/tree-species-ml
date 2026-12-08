@@ -17,7 +17,7 @@ from tree_species.evaluation.stand_evaluation import (
     stand_metrics,
 )
 from tree_species.features.pixels import CLASSES
-from tree_species.models.train_cnn_estonia import EXPECTED_SPLIT_FILE
+from tree_species.models.train_cnn_estonia import ESTONIA_CNN_MODELS, EXPECTED_SPLIT_FILE
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SPLIT_DIR = PROJECT_ROOT.parent / "data" / "processed" / "cnn_splits_estonia"
@@ -32,8 +32,11 @@ def _read_model_metadata(model_path: Path, split_dir: Path) -> dict[str, Any]:
         )
     metadata = json.loads(path.read_text(encoding="utf-8"))
     split_meta = json.loads((split_dir / "meta.json").read_text(encoding="utf-8"))
-    if metadata.get("model_name") != "pseudo_image":
-        raise ValueError(f"{model_path} is not a pseudo_image Estonia model")
+    if metadata.get("model_name") not in ESTONIA_CNN_MODELS:
+        raise ValueError(
+            f"{model_path} is not a supported Estonia CNN model "
+            f"(expected one of {ESTONIA_CNN_MODELS})"
+        )
     if Path(split_meta["split_file"]).name != EXPECTED_SPLIT_FILE:
         raise ValueError(
             f"{split_dir} was built from {split_meta['split_file']}, expected {EXPECTED_SPLIT_FILE}"

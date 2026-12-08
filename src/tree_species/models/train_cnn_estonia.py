@@ -17,6 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SPLIT_DIR = PROJECT_ROOT.parent / "data" / "processed" / "cnn_splits_estonia"
 EXPECTED_SPLIT_FILE = "final_split_val10.gpkg"
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
+ESTONIA_CNN_MODELS = ("pseudo_image", "tempcnn")
 BLOCK_ROWS = 2_048
 BLOCKS_PER_BUFFER = 64
 
@@ -92,10 +93,11 @@ def sequential_batches(
 def _model_paths(
     model_path: str | Path | None,
     history_path: str | Path | None,
+    model_name: str = "pseudo_image",
 ) -> tuple[Path, Path, Path]:
     if model_path is None:
         run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid4().hex[:8]}"
-        model_path = MODEL_OUTPUT_DIR / f"pseudo_image_estonia_{run_id}.keras"
+        model_path = MODEL_OUTPUT_DIR / f"{model_name}_estonia_{run_id}.keras"
     model_path = Path(model_path)
     history_path = (
         Path(history_path)
@@ -124,20 +126,23 @@ def train_cnn_estonia(
     batch_size: int = 64,
     seed: int = 0,
     expected_split_file: str = EXPECTED_SPLIT_FILE,
+    model_name: str = "pseudo_image",
 ) -> Path:
-    """Train pseudo_image with weighted loss and val-loss early stopping."""
+    """Train a registered Estonia-wide CNN with weighted loss and val-loss early stopping."""
     import keras
     import tensorflow as tf
 
-    from tree_species.models.build_model import build_model
+    from tree_species.models.build_model import SparseMacroF1, build_model
 
     for name, value in (("epochs", epochs), ("patience", patience), ("batch_size", batch_size)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{name} must be a positive integer")
+    if model_name not in ESTONIA_CNN_MODELS:
+        raise ValueError(f"model_name must be one of {ESTONIA_CNN_MODELS}, got {model_name!r}")
 
     split_dir = Path(split_dir)
     meta = _validate_split_dir(split_dir, expected_split_file)
-    model_path, history_path, metadata_path = _model_paths(model_path, history_path)
+    model_path, history_path, metadata_path = _model_paths(model_path, history_path, model_name)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     history_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -200,12 +205,15 @@ def train_cnn_estonia(
         training_generator, output_signature=train_signature
     )
     val_data = tf.data.Dataset.from_generator(validation_generator, output_signature=val_signature)
-    model = build_model("pseudo_image", input_shape, seed=seed)
-    # Keras auto-enables XLA on GPUs; its V100 Conv2D backward compilation fails in this setup.
+    model = build_model(model_name, input_shape, seed=seed)
+    # Keep XLA disabled; pseudo_image's Conv2D backward compilation fails on V100.
+    metrics: list[str | SparseMacroF1] = ["accuracy"]
+    if model_name == "tempcnn":
+        metrics.append(SparseMacroF1(num_classes=len(CLASSES)))
     model.compile(
         optimizer=model.optimizer,
         loss=model.loss,
-        metrics=["accuracy"],
+        metrics=metrics,
         jit_compile=False,
     )
     callbacks = [
@@ -245,7 +253,7 @@ def train_cnn_estonia(
         file.write("\n")
 
     metadata = {
-        "model_name": "pseudo_image",
+        "model_name": model_name,
         "input_shape": input_shape,
         "classes": list(CLASSES),
         "bands": list(train.bands),
@@ -267,7 +275,7 @@ def train_cnn_estonia(
         json.dump(metadata, file, indent=2)
         file.write("\n")
     log(f"finished after {len(history.epoch)} epochs")
-    log(f"Saved pseudo_image Estonia model to {model_path}")
+    log(f"Saved {model_name} Estonia model to {model_path}")
     log(f"Saved training history to {history_path}")
     log(f"Saved training metadata to {metadata_path}")
     return model_path
@@ -278,9 +286,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--split-dir", type=Path, default=SPLIT_DIR)
     parser.add_argument(
         "--model-name",
-        choices=("pseudo_image",),
+        choices=ESTONIA_CNN_MODELS,
         default="pseudo_image",
-        help="the Estonia-wide CNN entry point currently trains the pseudo_image architecture",
+        help="CNN architecture to train on the Estonia-wide pixel splits",
     )
     parser.add_argument("--model-path", type=Path, help="best model .keras (default: timestamped)")
     parser.add_argument("--history-path", type=Path)
@@ -297,6 +305,7 @@ def main(argv: list[str] | None = None) -> None:
         patience=args.patience,
         batch_size=args.batch_size,
         seed=args.seed,
+        model_name=args.model_name,
     )
 
 

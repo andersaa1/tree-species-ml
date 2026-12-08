@@ -243,8 +243,11 @@ search job is writing to the database (the dashboard can also delete studies, so
 do not use those buttons unless you mean to).
 
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
-`sbatch scripts/train_cnn.sh --model-name simple --epochs 200`. Set
-`PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, `MODEL_PATH`, or
+`sbatch scripts/train_cnn.sh --model-name tempcnn --epochs 20`. The Estonia-wide CNN trainer supports
+`pseudo_image` (default) and `tempcnn`. TempCNN follows [Pelletier et al.](https://arxiv.org/abs/1811.10166):
+three temporal Conv1D layers (64 filters, kernel size 5), a 256-unit dense layer, batch normalization,
+0.5 dropout, and L2 regularization at 1e-6. Training reports accuracy and
+epoch-level macro-F1. Set `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, `MODEL_PATH`, or
 `HISTORY_PATH` in the environment to override the job paths. Always provide
 `--model-name` as a command-line argument.
 
