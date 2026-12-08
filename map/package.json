@@ -1,0 +1,12 @@
+{
+  "name": "species-map",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mask": "node forest-mask.mjs",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "geotiff": "^2.1.3"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "attribution": "Forest mask &copy; ESA WorldCover project 2021, contains modified Copernicus Sentinel data (2021); Estonian border &copy; OpenStreetMap contributors via geoBoundaries",
+  "source": {
+    "name": "ESA WorldCover 2021",
+    "url": "https://esa-worldcover.org",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "border": {
+    "name": "OpenStreetMap via geoBoundaries",
+    "url": "https://www.geoboundaries.org",
+    "license": "ODbL",
+    "licenseUrl": "https://opendatacommons.org/licenses/odbl/"
+  },
+  "overlay": {
+    "image": "forest_overlay.png",
+    "bounds": [
+      [
+        57.40265365744859,
+        21.500411144507567
+      ],
+      [
+        59.8965725286234,
+        28.459839313638327
+      ]
+    ]
+  },
+  "share": {
+    "image": "forest_share.png",
+    "origin": [
+      360000,
+      6640000
+    ],
+    "step": 250
+  }
+}
