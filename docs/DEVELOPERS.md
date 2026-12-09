@@ -316,6 +316,41 @@ The Slurm log is written to `outputs/job_outputs/evaluate-stands-<job-id>.out`.
 Set `PROJECT_DIR`, `VENV_DIR`, `PROCESSED_DIR`, `SPLIT_FILE`, or `MODEL_PATH` in
 the environment to override the job paths.
 
+### Predict every Estonia stand
+
+To run inference across every tile in `data/processed/cnn2d_pixels_estonia` without
+evaluating against labels, use `tree_species.evaluation.predict_estonia_stands`.
+It predicts each unique `(id, x, y)` pixel once (dropping duplicates from overlapping
+tiles), averages pixel probabilities per stand, and writes one row per stand. The
+CSV contains `id`, `n_pixels`, `predicted`, then `score_<class>` columns in `CLASSES`
+order. `n_pixels` counts the unique pixel rows actually predicted.
+
+The model must have its training preprocessing metadata next to it:
+
+- `.keras` models need `<model>_metadata.json`, as written by the Estonia CNN trainer;
+- `.pt` models must be `temporal_transformer` checkpoints with dates and scaler values.
+
+The script checks that the processed dataset dates and class/band layout match the
+model. It does not fit a new scaler. By default, it reads
+`../data/processed/cnn2d_pixels_estonia` and writes to `outputs/models`:
+
+```bash
+python -m tree_species.evaluation.predict_estonia_stands \
+  --model-path outputs/models/pseudo_image_estonia_20261207T010237_c763c0dd.keras
+```
+
+For a Slurm run, use `scripts/predict_estonia_stands.sh` with the same model
+argument. Request a GPU for temporal-transformer inference when one is available:
+
+```bash
+sbatch scripts/predict_estonia_stands.sh --model-path outputs/models/<model>.keras
+sbatch --partition=gpu --gres=gpu:tesla:1 scripts/predict_estonia_stands.sh --model-path outputs/models/<model>.pt
+```
+
+Override the input or output directory with `--processed-dir` or `--output-dir`.
+The output name is `<model>_mean_proba_stand_predictions_estonia.csv`; an existing
+file is not overwritten.
+
 ### Ensembling models: soft vs hard voting
 
 `tree_species.evaluation.ensemble_voting` combines the stand predictions of
