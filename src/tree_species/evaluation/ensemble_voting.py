@@ -31,6 +31,7 @@ SUMMARY_ROWS = {
     "balanced_accuracy": "balanced accuracy",
     "kappa": "kappa",
     "macro_f1": "macro F1",
+    "macro_f1_no_muu": "macro F1 -MUU",
     "macro_precision": "macro precision",
     "macro_recall": "macro recall",
     "weighted_f1": "weighted F1",

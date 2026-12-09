@@ -244,6 +244,43 @@ Ctrl+C when done. Viewing does not change the studies, so it is safe while a
 search job is writing to the database (the dashboard can also delete studies, so
 do not use those buttons unless you mean to).
 
+#### Search over all models (8 parallel jobs)
+
+`scripts/optimize_all_models.sh` searches pseudo_image, tempcnn,
+temporal_transformer and Presto, each with class weights and with Juhan's
+class-aware oversampling: 8 GPU jobs in one Slurm array, plus a small job that
+writes the summary when they have all ended. All models use one PyTorch training
+loop (the Keras models run on Keras's PyTorch backend) with AdamW, so the jobs
+differ only in the model and the balancing. Search ranges are in
+`conf/optuna_all_models.toml`. Run it with `bash`, not `sbatch`:
+
+```bash
+# quick test first
+bash scripts/optimize_all_models.sh --name smoke --epochs 1 --trials 2
+# real search: Subregion 2 thesis split, pixel macro F1 on val
+bash scripts/optimize_all_models.sh --name sub2_v1 --epochs 30 --trials 40
+# Estonia new-test split, stand macro F1 without MUU
+bash scripts/optimize_all_models.sh --name est_v1 --data estonia \
+  --metric stand_macro_f1_no_muu --epochs 15 --trials 20
+```
+
+- `--data`: `subregion2` (default) or `estonia`
+  (`processed/cnn_split_estonia_new_test`).
+- `--metric`: `pixel_macro_f1` (default), `stand_macro_f1` or
+  `stand_macro_f1_no_muu`, all on val.
+- `--patience` (default 3) stops a trial after that many epochs without
+  improvement; Optuna also prunes trials behind the median.
+- `JOBS=4,5` runs only some jobs; `TIME=12:00:00` changes the 48 h limit.
+
+Results go to `outputs/optuna_all_models/<name>/<job>/`: `trials.csv`, the best
+trial's model at its best epoch (`best_model.keras` or `.pt`),
+`best_settings.json`, and its stand metrics, confusion matrices and stand
+predictions on val and test. The prediction CSVs have the `score_<class>`
+columns that `ensemble_voting` reads. `<name>/summary.csv` compares the 8 jobs.
+All studies (`<name>-<job>`) are in `outputs/optuna_all_models/optuna.db`; open
+it with the dashboard as above. Running again with the same `--name` continues
+the studies, and the best files are replaced only by a better trial.
+
 The job's Slurm output is written to as `cnn-train-<job-id>.out` in outputs\job_outputs directory. Pass training options through to the training module, for example
 `sbatch scripts/train_cnn.sh --model-name tempcnn --epochs 20 --oversample`.
 The same option works for `pseudo_image`. The Estonia-wide CNN trainer supports

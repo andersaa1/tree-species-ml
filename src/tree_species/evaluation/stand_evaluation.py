@@ -4,8 +4,8 @@ Load a saved .keras or .pt model from tree_species.models.train, predict every p
 the pixel predictions into one prediction per stand (forest register polygon), either by
 averaging the class probabilities of the stand's pixels (soft vote, default) or by a majority vote
 of the pixel classes. The stand predictions are then scored against the stand labels with
-accuracy, balanced accuracy, Cohen's kappa, macro and weighted F1, and a per-class
-classification report.
+accuracy, balanced accuracy, Cohen's kappa, macro F1 (also without MUU) and weighted F1, and a
+per-class classification report.
 
 Results are saved per model in outputs/stand_metrics/<model>/ (or --output-dir).
 """
@@ -150,6 +150,15 @@ def stand_metrics(
             y_true, y_pred, labels=present, average="macro", zero_division=0
         ),
         "macro_f1": f1_score(y_true, y_pred, labels=present, average="macro", zero_division=0),
+        # As the thesis's 6-species macro F1: MUU is left out of the average, but MUU stands
+        # predicted as a species still count as that species' false positives
+        "macro_f1_no_muu": f1_score(
+            y_true,
+            y_pred,
+            labels=[c for c in present if c != "MUU"],
+            average="macro",
+            zero_division=0,
+        ),
         "weighted_f1": f1_score(
             y_true, y_pred, labels=present, average="weighted", zero_division=0
         ),
@@ -188,6 +197,7 @@ def format_report(split_name: str, summary: dict[str, float], per_class: pd.Data
         f"{'accuracy':>14}{summary['accuracy']:>30.3f}{summary['n_stands']:>10,}",
         f"{'macro avg':>14}{summary['macro_precision']:>10.3f}{summary['macro_recall']:>10.3f}"
         f"{summary['macro_f1']:>10.3f}{summary['n_stands']:>10,}",
+        f"{'macro f1 -MUU':>14}{summary['macro_f1_no_muu']:>30.3f}{summary['n_stands']:>10,}",
         f"{'weighted f1':>14}{summary['weighted_f1']:>30.3f}{summary['n_stands']:>10,}",
         f"{'balanced acc':>14}{summary['balanced_accuracy']:>30.3f}{summary['n_stands']:>10,}",
         f"{'kappa':>14}{summary['kappa']:>30.3f}{summary['n_stands']:>10,}",

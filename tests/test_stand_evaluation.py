@@ -83,3 +83,14 @@ def test_default_output_dir_is_one_folder_per_model():
     path = default_output_dir("outputs/models/tempcnn_20261208T101010_abcd1234.keras")
 
     assert path == STAND_METRICS_DIR / "tempcnn_20261208T101010_abcd1234"
+
+
+def test_stand_metrics_macro_f1_without_muu_still_counts_muu_errors():
+    y_true = ["MA", "MA", "KS", "MUU"]
+    y_pred = ["MA", "MA", "KS", "MA"]
+
+    summary, _, _ = stand_metrics(y_true, y_pred)
+
+    ma_f1 = 2 * (2 / 3) * 1.0 / (2 / 3 + 1.0)  # the MUU stand is a false positive for MA
+    assert summary["macro_f1_no_muu"] == pytest.approx((ma_f1 + 1.0) / 2)
+    assert summary["macro_f1"] == pytest.approx((ma_f1 + 1.0 + 0.0) / 3)
