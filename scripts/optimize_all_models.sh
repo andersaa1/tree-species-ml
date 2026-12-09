@@ -4,7 +4,7 @@
 # sbatch) from the login node, in the repository root:
 #
 #   bash scripts/optimize_all_models.sh --name smoke --epochs 1 --trials 2      # quick test
-#   bash scripts/optimize_all_models.sh --name sub2_v1 --epochs 30 --trials 40
+#   bash scripts/optimize_all_models.sh --name sub2_v1                 # 10 epochs, 20 trials
 #   bash scripts/optimize_all_models.sh --name est_v1 --data estonia --metric stand_macro_f1
 #
 # Options (all passed on to python -m tree_species.models.optimize_all_models):
@@ -12,7 +12,7 @@
 #   --data            subregion2 (default; thesis split, in memory) or estonia (the split folder
 #                     of scripts/split_pixels_estonia_new_test.sh)
 #   --metric          pixel_macro_f1 (default), stand_macro_f1 or stand_macro_f1_no_muu (val)
-#   --epochs N        most epochs per trial (default 20); --patience N stops a trial after N
+#   --epochs N        most epochs per trial (default 10); --patience N stops a trial after N
 #                     epochs without improvement (default 3)
 #   --trials N        trials per job (default 20)
 # Jobs: 0 pseudo_image_class_weights, 1 pseudo_image_oversampling, 2 tempcnn_class_weights,

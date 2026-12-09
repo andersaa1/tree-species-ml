@@ -258,10 +258,10 @@ differ only in the model and the balancing. Search ranges are in
 # quick test first
 bash scripts/optimize_all_models.sh --name smoke --epochs 1 --trials 2
 # real search: Subregion 2 thesis split, pixel macro F1 on val
-bash scripts/optimize_all_models.sh --name sub2_v1 --epochs 30 --trials 40
+bash scripts/optimize_all_models.sh --name sub2_v1   # defaults: --epochs 10 --patience 3 --trials 20
 # Estonia new-test split, stand macro F1 without MUU
 bash scripts/optimize_all_models.sh --name est_v1 --data estonia \
-  --metric stand_macro_f1_no_muu --epochs 15 --trials 20
+  --metric stand_macro_f1_no_muu
 ```
 
 - `--data`: `subregion2` (default) or `estonia`

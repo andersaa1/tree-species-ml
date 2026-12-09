@@ -627,7 +627,7 @@ def main(argv: list[str] | None = None) -> None:
                         help="only check the arguments (used by the launcher before submitting)")
     parser.add_argument("--data", choices=DATASETS, default="subregion2")
     parser.add_argument("--metric", choices=METRICS, default="pixel_macro_f1")
-    parser.add_argument("--epochs", type=int, default=20, help="most epochs per trial")
+    parser.add_argument("--epochs", type=int, default=10, help="most epochs per trial")
     parser.add_argument("--trials", type=int, default=20, help="trials per job")
     parser.add_argument("--patience", type=int, default=3,
                         help="stop a trial after this many epochs without improvement")
