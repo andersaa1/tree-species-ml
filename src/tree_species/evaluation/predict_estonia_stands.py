@@ -24,7 +24,8 @@ DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
 BATCH_SIZE = 256
 LABEL_COLUMNS = ("id", "x", "y")
 PREDICTION_COLUMNS = (
-    "id",
+    "x",
+    "y",
     "n_pixels",
     "predicted",
     *(f"score_{class_name}" for class_name in CLASSES),
@@ -119,10 +120,14 @@ def _dataset_dates(tile_dirs: list[Path]) -> tuple[str, ...]:
 
 
 def _accumulate(
-    totals: dict[Any, tuple[np.ndarray, int]],
+    totals: dict[Any, tuple[np.ndarray, float, float, int]],
     stand_ids: np.ndarray,
+    coordinates: np.ndarray,
     probabilities: np.ndarray,
 ) -> None:
+    coordinates = np.asarray(coordinates, dtype=np.float64)
+    if coordinates.shape != (len(stand_ids), 2) or not np.isfinite(coordinates).all():
+        raise ValueError(f"Pixel coordinates must have shape ({len(stand_ids)}, 2) and be finite")
     if probabilities.shape != (len(stand_ids), len(CLASSES)):
         raise ValueError(
             f"Model returned probabilities with shape {probabilities.shape}; "
@@ -139,21 +144,31 @@ def _accumulate(
     stand_ids_unique, inverse = np.unique(stand_ids, return_inverse=True)
     sums = np.zeros((len(stand_ids_unique), len(CLASSES)), dtype=np.float64)
     np.add.at(sums, inverse, probabilities)
+    coordinate_sums = np.zeros((len(stand_ids_unique), 2), dtype=np.float64)
+    np.add.at(coordinate_sums, inverse, coordinates)
     counts = np.bincount(inverse)
-    for stand_id, score_sum, count in zip(stand_ids_unique, sums, counts, strict=True):
+    for stand_id, score_sum, (x_sum, y_sum), count in zip(
+        stand_ids_unique, sums, coordinate_sums, counts, strict=True
+    ):
         if stand_id in totals:
-            previous_sum, previous_count = totals[stand_id]
-            totals[stand_id] = (previous_sum + score_sum, previous_count + int(count))
+            previous_sum, previous_x, previous_y, previous_count = totals[stand_id]
+            totals[stand_id] = (
+                previous_sum + score_sum,
+                previous_x + x_sum,
+                previous_y + y_sum,
+                previous_count + int(count),
+            )
         else:
-            totals[stand_id] = (score_sum, int(count))
+            totals[stand_id] = (score_sum, x_sum, y_sum, int(count))
 
 
-def _stand_table(totals: dict[Any, tuple[np.ndarray, int]]) -> pd.DataFrame:
+def _stand_table(totals: dict[Any, tuple[np.ndarray, float, float, int]]) -> pd.DataFrame:
     rows = []
-    for stand_id, (score_sum, n_pixels) in totals.items():
+    for score_sum, x_sum, y_sum, n_pixels in totals.values():
         scores = score_sum / n_pixels
         row = {
-            "id": stand_id,
+            "x": x_sum / n_pixels,
+            "y": y_sum / n_pixels,
             "n_pixels": n_pixels,
             "predicted": CLASSES[int(scores.argmax())],
         }
@@ -166,7 +181,9 @@ def _stand_table(totals: dict[Any, tuple[np.ndarray, int]]) -> pd.DataFrame:
         rows.append(row)
     if not rows:
         raise ValueError("No pixel predictions were produced")
-    return pd.DataFrame(rows, columns=PREDICTION_COLUMNS).sort_values("id").reset_index(drop=True)
+    return pd.DataFrame(rows, columns=PREDICTION_COLUMNS).sort_values(
+        ["x", "y"]
+    ).reset_index(drop=True)
 
 
 def predict_estonia_stands(
@@ -192,7 +209,7 @@ def predict_estonia_stands(
         )
 
     predict = load_predictor(model_path)
-    totals: dict[Any, tuple[np.ndarray, int]] = {}
+    totals: dict[Any, tuple[np.ndarray, float, float, int]] = {}
     seen_pixels: set[tuple[Any, Any, Any]] = set()
     date_positions = {date: index for index, date in enumerate(dates)}
     predicted_pixels = 0
@@ -230,8 +247,10 @@ def predict_estonia_stands(
             raw_batch[:, tile_date_positions, :] = raw_tile[keep_rows]
             encoded = encode_pixels(raw_batch, dates, scaler)
             probabilities = predict(encoded, batch_size)
-            stand_ids = labels.iloc[keep_rows]["id"].to_numpy()
-            _accumulate(totals, stand_ids, probabilities)
+            predicted_labels = labels.iloc[keep_rows]
+            stand_ids = predicted_labels["id"].to_numpy()
+            coordinates = predicted_labels[["x", "y"]].to_numpy(dtype=np.float64)
+            _accumulate(totals, stand_ids, coordinates, probabilities)
             predicted_pixels += len(keep_rows)
 
         print(

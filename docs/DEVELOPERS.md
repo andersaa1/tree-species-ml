@@ -322,8 +322,10 @@ To run inference across every tile in `data/processed/cnn2d_pixels_estonia` with
 evaluating against labels, use `tree_species.evaluation.predict_estonia_stands`.
 It predicts each unique `(id, x, y)` pixel once (dropping duplicates from overlapping
 tiles), averages pixel probabilities per stand, and writes one row per stand. The
-CSV contains `id`, `n_pixels`, `predicted`, then `score_<class>` columns in `CLASSES`
-order. `n_pixels` counts the unique pixel rows actually predicted.
+CSV contains `x`, `y`, `n_pixels`, `predicted`, then `score_<class>` columns in
+`CLASSES` order. `x` and `y` are the mean coordinates of the stand's unique predicted
+pixels; `n_pixels` counts those pixels. The stand ID is used internally for grouping
+but is not included in the CSV.
 
 The model must have its training preprocessing metadata next to it:
 

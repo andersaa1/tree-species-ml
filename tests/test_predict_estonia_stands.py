@@ -15,6 +15,7 @@ def test_stand_predictions_average_probabilities_across_batches():
     _accumulate(
         totals,
         np.array([10, 10, 20]),
+        np.array([[5, 6], [7, 8], [20, 80]]),
         np.array(
             [
                 [0.8, 0.2, 0, 0, 0, 0, 0],
@@ -26,22 +27,26 @@ def test_stand_predictions_average_probabilities_across_batches():
     _accumulate(
         totals,
         np.array([10]),
+        np.array([[9, 10]]),
         np.array([[0.7, 0.3, 0, 0, 0, 0, 0]]),
     )
 
-    stands = _stand_table(totals).set_index("id")
+    stands = _stand_table(totals)
 
-    assert list(stands.columns) == list(PREDICTION_COLUMNS[1:])
-    assert stands.loc[10, "n_pixels"] == 3
-    assert stands.loc[10, "predicted"] == CLASSES[0]
-    assert stands.loc[10, "score_MA"] == pytest.approx(0.5666667)
-    assert stands.loc[20, "n_pixels"] == 1
-    assert stands.loc[20, "predicted"] == CLASSES[1]
-
+    assert list(stands.columns) == list(PREDICTION_COLUMNS)
+    assert not stands.columns.isin(["id"]).any()
+    first, second = stands.iloc[0], stands.iloc[1]
+    assert (first["x"], first["y"]) == pytest.approx((7, 8))
+    assert first["n_pixels"] == 3
+    assert first["predicted"] == CLASSES[0]
+    assert first["score_MA"] == pytest.approx(0.5666667)
+    assert (second["x"], second["y"]) == pytest.approx((20, 80))
+    assert second["n_pixels"] == 1
+    assert second["predicted"] == CLASSES[1]
 
 def test_accumulate_rejects_non_probability_outputs():
     with pytest.raises(ValueError, match="sum to 1"):
-        _accumulate({}, np.array([1]), np.array([[0.5] * len(CLASSES)]))
+        _accumulate({}, np.array([1]), np.array([[0, 0]]), np.array([[0.5] * len(CLASSES)]))
 
 
 def test_prediction_filename_uses_model_stem_and_estonia_suffix(tmp_path):
