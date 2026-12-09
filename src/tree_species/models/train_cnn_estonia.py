@@ -21,7 +21,9 @@ from tree_species.features.pixels import CLASSES, class_weights, encode_pixels
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SPLIT_DIR = PROJECT_ROOT.parent / "data" / "processed" / "cnn_splits_estonia"
-EXPECTED_SPLIT_FILE = "final_split_val10.gpkg"
+# Split files a split dir may be built from: the thesis test set (scripts/split_pixels_estonia.sh)
+# or a new 80/10/10 split without it (scripts/split_pixels_estonia_new_test.sh)
+ACCEPTED_SPLIT_FILES = ("final_split_val10.gpkg", "final_split_new_test.gpkg")
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
 ESTONIA_CNN_MODELS = ("pseudo_image", "tempcnn")
 BLOCK_ROWS = 2_048
@@ -32,13 +34,17 @@ def log(message: str) -> None:
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {message}", flush=True)
 
 
-def _validate_split_dir(split_dir: Path, expected_split_file: str) -> dict[str, Any]:
+def _validate_split_dir(
+    split_dir: Path, accepted_split_files: tuple[str, ...]
+) -> dict[str, Any]:
     meta = json.loads((split_dir / "meta.json").read_text(encoding="utf-8"))
     split_file = Path(meta["split_file"]).name
-    if split_file != expected_split_file:
+    if split_file not in accepted_split_files:
         raise ValueError(
-            f"{split_dir} was built from {split_file}, expected {expected_split_file}; "
-            "rebuild it with scripts/split_pixels_estonia.sh"
+            f"{split_dir} was built from {split_file}, "
+            f"expected one of {accepted_split_files}; "
+            "rebuild it with scripts/split_pixels_estonia.sh or "
+            "scripts/split_pixels_estonia_new_test.sh"
         )
     if tuple(meta["classes"]) != CLASSES:
         raise ValueError(f"{split_dir} has classes {meta['classes']}, expected {CLASSES}")
@@ -135,7 +141,7 @@ def train_cnn_estonia(
     patience: int = 3,
     batch_size: int = 64,
     seed: int = 0,
-    expected_split_file: str = EXPECTED_SPLIT_FILE,
+    accepted_split_files: tuple[str, ...] = ACCEPTED_SPLIT_FILES,
     model_name: str = "pseudo_image",
     oversample: bool = False,
 ) -> Path:
@@ -152,7 +158,7 @@ def train_cnn_estonia(
         raise ValueError(f"model_name must be one of {ESTONIA_CNN_MODELS}, got {model_name!r}")
 
     split_dir = Path(split_dir)
-    meta = _validate_split_dir(split_dir, expected_split_file)
+    meta = _validate_split_dir(split_dir, accepted_split_files)
     model_path, history_path, metadata_path = _model_paths(model_path, history_path, model_name)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     history_path.parent.mkdir(parents=True, exist_ok=True)

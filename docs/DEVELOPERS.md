@@ -565,6 +565,29 @@ can join the ensemble. The saved model also stores the train
 scaler and dates of the split files, which the Subregion 2 stand evaluation does
 not use: it refits the scaler on the Subregion 2 pixels.
 
+### Presto smoke test
+
+`scripts/train_presto_test.sh` checks whether the pretrained
+[Presto](https://github.com/nasaharvest/presto) model works on our data before a
+full run is set up. It fine-tunes Presto for one epoch on the Subregion 2 pixels
+(`processed/cnn2d_pixels`, thesis split) with class-aware oversampling and
+prints validation pixel and stand metrics:
+
+```bash
+sbatch scripts/train_presto_test.sh                     # 1 epoch
+sbatch scripts/train_presto_test.sh --max-batches 200   # quicker still
+```
+
+Presto's code is copied unchanged into
+`src/tree_species/models/single_file_presto.py` (MIT license, pinned commit),
+and the script downloads the pretrained weights once to
+`data/external/presto/default_model.pt` (checked by SHA-256). It needs `einops`
+(`pip install -e ".[torch]"`). Presto takes consecutive monthly steps (at most
+24), so the 10-day windows become monthly medians of the clear observations,
+with empty months interpolated. Only Sentinel-2 is given: Sentinel-1, ERA5 and
+SRTM are masked and Dynamic World is set to missing. The details are in the
+docstring of `tree_species.models.train_presto_test`.
+
 ### Installing dependencies
 
 ```bash

@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["jupyter", "pytest", "ruff"]
 dl = ["keras", "tensorflow"]
-torch = ["torch", "torchvision"]
+torch = ["torch", "torchvision", "einops"]
 optuna = ["optuna", "optuna-dashboard"]
 
 [tool.setuptools.packages.find]

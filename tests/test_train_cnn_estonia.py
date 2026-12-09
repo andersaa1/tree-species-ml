@@ -10,6 +10,7 @@ from tree_species.evaluation.evaluate_cnn_estonia import predict_saved_split
 from tree_species.features.pixels import CLASSES, BandScaler, class_weights
 from tree_species.models import train
 from tree_species.models.train_cnn_estonia import (
+    ACCEPTED_SPLIT_FILES,
     _validate_split_dir,
     sequential_batches,
     shuffled_batches,
@@ -146,5 +147,17 @@ def test_split_validation_requires_final_estonia_split(tmp_path):
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="expected final_split_val10.gpkg"):
-        _validate_split_dir(tmp_path, "final_split_val10.gpkg")
+    with pytest.raises(ValueError, match="expected one of"):
+        _validate_split_dir(tmp_path, ACCEPTED_SPLIT_FILES)
+
+
+@pytest.mark.parametrize("split_file", ["final_split_val10.gpkg", "final_split_new_test.gpkg"])
+def test_split_validation_accepts_thesis_and_new_test_splits(tmp_path, split_file):
+    (tmp_path / "meta.json").write_text(
+        json.dumps({"split_file": f"/data/5_split/{split_file}", "classes": list(CLASSES)}),
+        encoding="utf-8",
+    )
+
+    meta = _validate_split_dir(tmp_path, ACCEPTED_SPLIT_FILES)
+
+    assert meta["split_file"].endswith(split_file)

@@ -239,8 +239,9 @@ def split_pixels(
         raise ValueError(f"No finished tile folders in {pixel_dir}")
     table = read_split_table(split_file)
     test_stands = thesis_test_stands(table, thesis_clearcut_file)
+    # Test keeps only the cohort (clear-cut stands dropped); train and val are unchanged
     table = table.loc[
-        ~table["dataset_split"].eq("test") | ~table["id"].isin(test_stands["id"])
+        ~table["dataset_split"].eq("test") | table["id"].isin(test_stands["id"])
     ].reset_index(drop=True)
     dates = shared_dates(pixel_dir, tiles)
     print(f"tiles: {len(tiles)} in {pixel_dir}, dates: {len(dates)}")

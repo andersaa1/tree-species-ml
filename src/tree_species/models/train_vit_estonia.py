@@ -43,7 +43,9 @@ from tree_species.features.pixels import CLASSES, encode_pixels
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SPLIT_DIR = PROJECT_ROOT.parent / "data" / "processed" / "cnn_splits_estonia"
-EXPECTED_SPLIT_FILE = "final_split_val10.gpkg"
+# Split files a split dir may be built from: the thesis test set (scripts/split_pixels_estonia.sh)
+# or a new 80/10/10 split without it (scripts/split_pixels_estonia_new_test.sh)
+ACCEPTED_SPLIT_FILES = ("final_split_val10.gpkg", "final_split_new_test.gpkg")
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
 MODEL_DEFAULTS = {
     # Rounded from the Optuna search (learning_rate 1.99e-05, weight_decay 7.35e-04)
@@ -138,13 +140,15 @@ def _write_history(history: dict[str, list[float]], path: Path) -> None:
     _atomic_save(save, path)
 
 
-def _check_split_dir(split_dir: Path, expected_split_file: str) -> dict[str, Any]:
+def _check_split_dir(split_dir: Path, accepted_split_files: tuple[str, ...]) -> dict[str, Any]:
     meta = json.loads((split_dir / "meta.json").read_text())
     used = Path(meta["split_file"]).name
-    if used != expected_split_file:
+    if used not in accepted_split_files:
         raise ValueError(
-            f"{split_dir} was built from {used}, expected {expected_split_file}; "
-            "rebuild it with scripts/split_pixels_estonia.sh"
+            f"{split_dir} was built from {used}, "
+            f"expected one of {accepted_split_files}; "
+            "rebuild it with scripts/split_pixels_estonia.sh or "
+            "scripts/split_pixels_estonia_new_test.sh"
         )
     if tuple(meta["classes"]) != CLASSES:
         raise ValueError(f"{split_dir} has classes {meta['classes']}, expected {CLASSES}")
@@ -158,7 +162,7 @@ def train_vit_estonia(
     *,
     model_name: str = "vision_transformer",
     resume: bool = False,
-    expected_split_file: str = EXPECTED_SPLIT_FILE,
+    accepted_split_files: tuple[str, ...] = ACCEPTED_SPLIT_FILES,
     epochs: int = 20,
     patience: int = 3,
     batch_size: int | None = None,
@@ -189,7 +193,7 @@ def train_vit_estonia(
             raise ValueError(f"{name} must be a positive integer")
 
     split_dir = Path(split_dir)
-    meta = _check_split_dir(split_dir, expected_split_file)
+    meta = _check_split_dir(split_dir, accepted_split_files)
     if model_path is None:
         if resume:
             raise ValueError("--resume needs the --model-path of the run to continue")
