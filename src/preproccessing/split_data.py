@@ -106,9 +106,12 @@ def assign_single_subregion(stands, subregion_folder=SUBREGION_FOLDER, id_col=ID
     name if several overlapping subregions contain it, or the first listed
     subregion if none does).
     """
+    files = sorted(Path(subregion_folder).glob("*.shp"))
+    if not files:
+        raise FileNotFoundError(f"No subregion shapefiles (*.shp) in {subregion_folder}")
     subregions = pd.concat(
         gpd.read_file(f).to_crs(stands.crs).assign(subregion=f.stem)[["subregion", "geometry"]]
-        for f in sorted(Path(subregion_folder).glob("*.shp"))
+        for f in files
     )
     centroids = stands.drop_duplicates(id_col)[[id_col, "geometry"]].copy()
     centroids["geometry"] = centroids.geometry.centroid
@@ -196,6 +199,7 @@ def get_test_split(
 def get_new_test_split(
     original_file=ORIGINAL_SPLIT_FILE,
     output_file=NEW_TEST_SPLIT_FILE,
+    subregion_folder=SUBREGION_FOLDER,
     val_size=VAL_SIZE,
     test_size=TEST_SIZE,
     test_subregion=TEST_SUBREGION,
@@ -249,7 +253,9 @@ def get_new_test_split(
 
     pool["_row"] = pool.index
     n_rows = len(pool)
-    pool = assign_single_subregion(pool, id_col=id_col).drop(columns="_row")
+    pool = assign_single_subregion(
+        pool, subregion_folder=subregion_folder, id_col=id_col
+    ).drop(columns="_row")
     print(f"Removed {n_rows - len(pool)} duplicate rows (one subregion per stand)")
 
     pool["dataset_split"] = "train"
@@ -339,6 +345,10 @@ if __name__ == "__main__":
         help="thesis split file (--new-test only)",
     )
     parser.add_argument(
+        "--subregion-folder", type=Path, default=SUBREGION_FOLDER,
+        help="folder of the Subregion*.shp files (--new-test only)",
+    )
+    parser.add_argument(
         "--output", type=Path, default=NEW_TEST_SPLIT_FILE,
         help="output split file (--new-test only)",
     )
@@ -346,6 +356,6 @@ if __name__ == "__main__":
     if args.from_original:
         get_test_split()
     elif args.new_test:
-        get_new_test_split(args.original_file, args.output)
+        get_new_test_split(args.original_file, args.output, args.subregion_folder)
     else:
         main()

@@ -10,7 +10,7 @@
 # submit time (command-line options override the #SBATCH lines below):
 #   sbatch --partition=gpu --gres=gpu:a100-40g:1 scripts/evaluate_stands.sh --model-path <model>.pt
 #
-# Results are saved next to the model unless --output-dir is given.
+# Results are saved in outputs/stand_metrics/<model>/ unless --output-dir is given.
 # Override PROJECT_BASE, PROJECT_DIR, VENV_DIR, PROCESSED_DIR, SPLIT_FILE, or MODEL_PATH if needed.
 #SBATCH --job-name=evaluate_stands
 #SBATCH --partition=main
@@ -96,10 +96,14 @@ if [[ -n $MISSING ]]; then
 fi
 
 if [[ $MODEL_PATH == *.pt ]]; then
-    if ! "$PYTHON" -c "import torch; torch.ones(1, device='cuda').add_(1).cpu()" 2>/dev/null; then
-        echo "Warning: no usable GPU; predicting with ViT-B/16 on CPU will be very slow." >&2
+    # A torch build can see a GPU it has no kernels for (e.g. cu13x wheels dropped the V100 on
+    # 'tesla' nodes), so run one operation on it rather than only asking whether CUDA exists.
+    if ! "$PYTHON" -c "import torch; torch.ones(1, device='cuda').add_(1).cpu()"; then
+        echo "PyTorch cannot run on a GPU here; ViT-B/16 on CPU would take many hours." >&2
         echo "Submit with e.g. --partition=gpu --gres=gpu:a100-40g:1 (see script header)." >&2
+        exit 1
     fi
+    nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 fi
 
 if [[ ! -d $PROCESSED_DIR ]]; then
@@ -111,11 +115,13 @@ if [[ ! -f $SPLIT_FILE ]]; then
     exit 1
 fi
 
+# Write Python output to the Slurm log as it happens instead of in blocks at the end
+export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
 export TF_NUM_INTRAOP_THREADS=${SLURM_CPUS_PER_TASK:-8}
 export TF_NUM_INTEROP_THREADS=2
 
-echo "Stand-level evaluation on $(hostname)"
+echo "[$(date +%H:%M:%S)] Stand-level evaluation on $(hostname), job ${SLURM_JOB_ID:-local}"
 echo "Model: $MODEL_PATH"
 echo "Processed pixels: $PROCESSED_DIR"
 echo "Reference split: $SPLIT_FILE"
@@ -123,3 +129,4 @@ echo "Reference split: $SPLIT_FILE"
 srun "$PYTHON" -m tree_species.evaluation.stand_evaluation \
     "${EVAL_ARGS[@]}" \
     "$@"
+echo "[$(date +%H:%M:%S)] Finished"

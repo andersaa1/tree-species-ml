@@ -2,7 +2,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tree_species.evaluation.stand_evaluation import aggregate_to_stands, stand_metrics
+from tree_species.evaluation.stand_evaluation import (
+    STAND_METRICS_DIR,
+    aggregate_to_stands,
+    default_output_dir,
+    stand_metrics,
+)
 from tree_species.features.pixels import CLASSES
 
 
@@ -62,3 +67,19 @@ def test_stand_metrics_ignores_absent_classes_in_macro_average():
     assert per_class.loc["MUU", "support"] == 0
     assert per_class.loc["KS", "predicted"] == 3
     assert matrix.loc["MA", "KS"] == 1
+
+
+def test_stand_metrics_reports_cohens_kappa():
+    y_true = ["MA", "MA", "KS", "KS"]
+    y_pred = ["MA", "KS", "KS", "KS"]
+
+    summary, _, _ = stand_metrics(y_true, y_pred)
+
+    # observed agreement 0.75, chance agreement (2*1 + 2*3) / 16 = 0.5
+    assert summary["kappa"] == pytest.approx((0.75 - 0.5) / (1 - 0.5))
+
+
+def test_default_output_dir_is_one_folder_per_model():
+    path = default_output_dir("outputs/models/tempcnn_20261208T101010_abcd1234.keras")
+
+    assert path == STAND_METRICS_DIR / "tempcnn_20261208T101010_abcd1234"

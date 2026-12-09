@@ -292,11 +292,11 @@ python -m tree_species.evaluation.stand_evaluation \
 ```
 
 It prints a classification report per split (precision, recall, F1, true and
-predicted stand counts per class, plus accuracy, macro and weighted F1, and
-balanced accuracy). Macro averages use the classes that occur in the split's
+predicted stand counts per class, plus accuracy, macro and weighted F1,
+balanced accuracy, and Cohen's kappa). Macro averages use the classes that occur in the split's
 true or predicted labels, so a class missing from a split (e.g. `MUU` in
-validation) is not counted as F1 = 0. Results are saved next to the model (or
-in `--output-dir`): `<model>_<aggregation>_stand_metrics.json`, and per split
+validation) is not counted as F1 = 0. Results are saved in their own folder per
+model, `outputs/stand_metrics/<model>/` (or in `--output-dir`): `<model>_<aggregation>_stand_metrics.json`, and per split
 `..._stand_predictions_<split>.csv` (one row per stand with its scores) and
 `..._stand_confusion_<split>.csv`. The band scaler is refitted on the training
 pixels, so pass the same `--subregion`, `--max-pixels-per-stand`, and `--seed`
@@ -365,12 +365,12 @@ files written above (one per model, same split), in two ways:
 
 ```bash
 python -m tree_species.evaluation.ensemble_voting \
-  outputs/models/temporal_<run>_mean_proba_stand_predictions_val.csv \
-  outputs/models/simple_<run>_mean_proba_stand_predictions_val.csv \
-  outputs/models/pseudo_image_<run>_mean_proba_stand_predictions_val.csv
+  outputs/stand_metrics/temporal_<run>/temporal_<run>_mean_proba_stand_predictions_val.csv \
+  outputs/stand_metrics/simple_<run>/simple_<run>_mean_proba_stand_predictions_val.csv \
+  outputs/stand_metrics/pseudo_image_<run>/pseudo_image_<run>_mean_proba_stand_predictions_val.csv
 ```
 
-It prints accuracy, balanced accuracy, macro and weighted F1 and F1 per class
+It prints accuracy, balanced accuracy, kappa, macro and weighted F1 and F1 per class
 for every model and both ensembles, and the stands where soft and hard voting
 differ. Only stands present in every file are used, and their true classes must
 agree. No model is run, so it takes seconds and can run on the login node.

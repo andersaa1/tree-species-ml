@@ -11,6 +11,7 @@ from tree_species.data.loading import SPLITS
 from tree_species.data.split_files import SavedSplit, open_split
 from tree_species.evaluation.stand_evaluation import (
     aggregate_to_stands,
+    default_output_dir,
     format_report,
     load_predictor,
     save_results,
@@ -128,7 +129,9 @@ def main(argv: list[str] | None = None) -> None:
         default="mean_proba",
     )
     parser.add_argument("--batch-size", type=int, default=256)
-    parser.add_argument("--output-dir", type=Path, help="default: next to the model")
+    parser.add_argument(
+        "--output-dir", type=Path, help="default: outputs/stand_metrics/<model>/"
+    )
     args = parser.parse_args(argv)
     results = evaluate_cnn_estonia(
         args.model_path,
@@ -142,7 +145,7 @@ def main(argv: list[str] | None = None) -> None:
         print()
         print(format_report(split_name, result["summary"], result["per_class"]))
 
-    output_dir = args.output_dir or args.model_path.parent
+    output_dir = args.output_dir or default_output_dir(args.model_path)
     prefix = f"{args.model_path.stem}_{args.aggregation}"
     for path in save_results(results, output_dir, prefix):
         print(f"Saved {path}")

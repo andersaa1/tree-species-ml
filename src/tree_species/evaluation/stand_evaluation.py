@@ -4,7 +4,10 @@ Load a saved .keras or .pt model from tree_species.models.train, predict every p
 the pixel predictions into one prediction per stand (forest register polygon), either by
 averaging the class probabilities of the stand's pixels (soft vote, default) or by a majority vote
 of the pixel classes. The stand predictions are then scored against the stand labels with
-accuracy, balanced accuracy, macro and weighted F1, and a per-class classification report.
+accuracy, balanced accuracy, Cohen's kappa, macro and weighted F1, and a per-class
+classification report.
+
+Results are saved per model in outputs/stand_metrics/<model>/ (or --output-dir).
 """
 
 import argparse
@@ -21,6 +24,7 @@ from sklearn.metrics import (
     accuracy_score,
     balanced_accuracy_score,
     classification_report,
+    cohen_kappa_score,
     confusion_matrix,
     f1_score,
     precision_score,
@@ -34,10 +38,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = PROJECT_ROOT.parent / "data"
 PROCESSED_PIXEL_DIR = DATA_DIR / "processed" / "cnn2d_pixels"
 REFERENCE_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
+# Stand metrics get their own folder per model, kept apart from the model files
+STAND_METRICS_DIR = PROJECT_ROOT / "outputs" / "stand_metrics"
 AGGREGATIONS = ("mean_proba", "majority")
 # Pixels per predict call, and the least time between two progress lines in the log
 PROGRESS_CHUNK = 8_192
 PROGRESS_SECONDS = 30
+
+
+def default_output_dir(model_path: str | Path) -> Path:
+    """outputs/stand_metrics/<model file name without suffix>/"""
+    return STAND_METRICS_DIR / Path(model_path).stem
 
 
 def log(message: str) -> None:
@@ -131,6 +142,7 @@ def stand_metrics(
         "n_stands": int(len(y_true)),
         "accuracy": accuracy_score(y_true, y_pred),
         "balanced_accuracy": balanced_accuracy,
+        "kappa": cohen_kappa_score(y_true, y_pred),
         "macro_precision": precision_score(
             y_true, y_pred, labels=present, average="macro", zero_division=0
         ),
@@ -178,6 +190,7 @@ def format_report(split_name: str, summary: dict[str, float], per_class: pd.Data
         f"{summary['macro_f1']:>10.3f}{summary['n_stands']:>10,}",
         f"{'weighted f1':>14}{summary['weighted_f1']:>30.3f}{summary['n_stands']:>10,}",
         f"{'balanced acc':>14}{summary['balanced_accuracy']:>30.3f}{summary['n_stands']:>10,}",
+        f"{'kappa':>14}{summary['kappa']:>30.3f}{summary['n_stands']:>10,}",
     ]
     return "\n".join(lines)
 
@@ -357,7 +370,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, default=0, help="same cap seed as the model run")
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument(
-        "--output-dir", type=Path, help="where to save results (default: next to the model)"
+        "--output-dir",
+        type=Path,
+        help="where to save results (default: outputs/stand_metrics/<model>/)",
     )
     args = parser.parse_args(argv)
 
@@ -377,7 +392,7 @@ def main(argv: list[str] | None = None) -> None:
         print()
         print(format_report(split_name, result["summary"], result["per_class"]))
 
-    output_dir = args.output_dir or args.model_path.parent
+    output_dir = args.output_dir or default_output_dir(args.model_path)
     prefix = f"{args.model_path.stem}_{args.aggregation}"
     print()
     for path in save_results(results, output_dir, prefix):

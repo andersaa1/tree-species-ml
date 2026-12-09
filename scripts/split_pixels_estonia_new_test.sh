@@ -19,8 +19,8 @@
 # Arguments are passed on to split_pixels.py. An existing output folder is never overwritten;
 # delete it to rebuild. Delete the split file too to redraw the split.
 #
-# Environment overrides: PROJECT_BASE, DATA_DIR, PIXEL_DIR, ORIGINAL_SPLIT_FILE, SPLIT_FILE,
-# CLEARCUT_FILE, OUTPUT_DIR, VENV_DIR.
+# Environment overrides: PROJECT_BASE, DATA_DIR, PIXEL_DIR, ORIGINAL_SPLIT_FILE, SUBREGION_DIR,
+# SPLIT_FILE, CLEARCUT_FILE, OUTPUT_DIR, VENV_DIR.
 #SBATCH --job-name=split_pixels_estonia_new_test
 #SBATCH --partition=main
 #SBATCH --time=02:00:00
@@ -35,6 +35,7 @@ PROJECT_BASE=${PROJECT_BASE:-/gpfs/helios/projects/forest-species-ml26}
 PROJECT_DIR=${PROJECT_DIR:-$PROJECT_BASE/tree-species-ml}
 DATA_DIR=${DATA_DIR:-$PROJECT_BASE/data}
 ORIGINAL_SPLIT_FILE=${ORIGINAL_SPLIT_FILE:-$DATA_DIR/5_split/final_split_clean.gpkg}
+SUBREGION_DIR=${SUBREGION_DIR:-$DATA_DIR/2_subregions}
 SPLIT_FILE=${SPLIT_FILE:-$DATA_DIR/5_split/final_split_new_test.gpkg}
 CLEARCUT_FILE=${CLEARCUT_FILE:-\
 $DATA_DIR/processed/clearcuts/stands_overlapping_clearcuts_over20pct_estonia.csv}
@@ -67,9 +68,14 @@ else
         echo "Thesis split file not found: $ORIGINAL_SPLIT_FILE" >&2
         exit 1
     fi
+    if ! compgen -G "$SUBREGION_DIR/*.shp" > /dev/null; then
+        echo "No subregion shapefiles in $SUBREGION_DIR" >&2
+        exit 1
+    fi
     echo "Making split file $SPLIT_FILE from $ORIGINAL_SPLIT_FILE"
     "$PYTHON" src/preproccessing/split_data.py --new-test \
         --original-file "$ORIGINAL_SPLIT_FILE" \
+        --subregion-folder "$SUBREGION_DIR" \
         --output "$SPLIT_FILE"
 fi
 

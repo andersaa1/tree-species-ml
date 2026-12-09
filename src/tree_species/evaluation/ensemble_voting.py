@@ -8,9 +8,9 @@ its true class and the model's mean pixel probability per class (score_<class> c
   hard voting  each model votes with its predicted class, the most votes win; a tie goes to
                the tied class with the highest averaged probability
 
-Prints accuracy, balanced accuracy, macro and weighted F1 and per-class F1 of every single model
+Prints accuracy, balanced accuracy, kappa, macro and weighted F1 and per-class F1 of every single model
 and of both ensembles, plus how often the two ensembles disagree. No model is run, so this takes
-seconds and needs no GPU.
+seconds and needs no GPU. Results are saved in outputs/stand_metrics/ensembles/ (or --output-dir).
 """
 
 import argparse
@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from tree_species.evaluation.stand_evaluation import stand_metrics
+from tree_species.evaluation.stand_evaluation import STAND_METRICS_DIR, stand_metrics
 from tree_species.features.pixels import CLASSES
 
 SCORE_COLUMNS = [f"score_{c}" for c in CLASSES]
@@ -29,6 +29,7 @@ FILE_SUFFIX = "_mean_proba_stand_predictions"
 SUMMARY_ROWS = {
     "accuracy": "accuracy",
     "balanced_accuracy": "balanced accuracy",
+    "kappa": "kappa",
     "macro_f1": "macro F1",
     "macro_precision": "macro precision",
     "macro_recall": "macro recall",
@@ -188,12 +189,17 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         epilog="example: python -m tree_species.evaluation.ensemble_voting "
-        "outputs/models/*_mean_proba_stand_predictions_val.csv",
+        "outputs/stand_metrics/*/*_mean_proba_stand_predictions_val.csv",
     )
     parser.add_argument(
         "predictions", type=Path, nargs="+", help="mean_proba stand prediction CSVs, one per model"
     )
-    parser.add_argument("--output-dir", type=Path, help="default: folder of the first CSV")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=STAND_METRICS_DIR / "ensembles",
+        help="default: outputs/stand_metrics/ensembles/",
+    )
     parser.add_argument("--name", default="ensemble", help="prefix of the saved files")
     args = parser.parse_args(argv)
     if len(args.predictions) < 2:
@@ -206,7 +212,7 @@ def main(argv: list[str] | None = None) -> None:
     split = args.predictions[0].stem.rsplit("_", 1)[-1]
     print(format_comparison(result, names, f"{split} stands"))
 
-    output_dir = args.output_dir or args.predictions[0].parent
+    output_dir = args.output_dir
     print()
     for path in save(result, stands, output_dir, f"{args.name}_{split}"):
         print(f"Saved {path}")

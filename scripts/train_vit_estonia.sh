@@ -14,7 +14,9 @@
 #
 #   sbatch scripts/train_vit_estonia.sh --model-path outputs/models/<run>.pt --resume
 #
-# Training options are passed through, e.g. --epochs, --patience, --batch-size.
+# Training options are passed through, e.g. --epochs, --patience, --batch-size. With
+# --model-name temporal_transformer it trains the small per-date transformer instead; use
+# scripts/train_temporal_transformer_estonia.sh for that (own log and a 1-day limit).
 # Override PROJECT_BASE, PROJECT_DIR, VENV_DIR, SPLIT_DIR or TORCH_HOME if needed.
 #SBATCH --job-name=train_vit_estonia
 #SBATCH --partition=gpu
