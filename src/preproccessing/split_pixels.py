@@ -17,6 +17,7 @@ per-band scaler is computed from the train pixels. Output in {output}:
   train_X.npy, val_X.npy, test_X.npy   (N, T, B) float32 raw values, NaN = cloudy
   train_labels.csv, ...                one row per row of X: id, target, label (class index),
                                        dataset_split, group, tile, row, col, x, y
+  test_stands.csv                      every thesis test stand, including stands without pixels
   meta.json                            classes, bands, dates, scaler, settings and counts
 
 Only one tile (step 1) or one tile's piece (step 2) is in memory at a time. Read the result with
@@ -42,8 +43,12 @@ from tree_species.split.spatial import load_reference_splits
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 PIXEL_DIR = DATA_DIR / "processed" / "cnn2d_pixels_estonia"
 SPLIT_FILE = DATA_DIR / "5_split" / "final_split_val10.gpkg"
+THESIS_CLEARCUT_FILE = (
+    DATA_DIR / "4_feature_tables" / "stands_overlapping_clearcuts_over20pct.csv"
+)
 OUTPUT_DIR = DATA_DIR / "processed" / "cnn_splits_estonia"
 PIECES_DIRNAME = "pieces"
+TEST_STANDS_FILENAME = "test_stands.csv"
 
 
 def finished_tiles(pixel_dir: Path) -> list[str]:
@@ -67,6 +72,18 @@ def read_split_table(split_file: Path) -> pd.DataFrame:
     ].rename(columns={"id_left": "id"})
     table["id"] = pd.to_numeric(table["id"], errors="raise")
     return pd.DataFrame(table)
+
+
+def thesis_test_stands(table: pd.DataFrame, clearcut_file: Path) -> pd.DataFrame:
+    """Return the thesis test cohort after applying its Subregion2 clear-cut list."""
+    clearcuts = pd.read_csv(clearcut_file, encoding="utf-8-sig")
+    if "id" not in clearcuts.columns:
+        raise ValueError(f"{clearcut_file} is missing required column 'id'")
+    if clearcuts["id"].isna().any():
+        raise ValueError(f"{clearcut_file} contains rows with a missing stand id")
+    clearcut_ids = set(pd.to_numeric(clearcuts["id"], errors="raise"))
+    test = table.loc[table["dataset_split"].eq("test")]
+    return test.loc[~test["id"].isin(clearcut_ids)].copy().reset_index(drop=True)
 
 
 def shared_dates(pixel_dir: Path, tiles: list[str]) -> list[str]:
@@ -113,6 +130,7 @@ def merge_split(
     *,
     max_pixels_per_stand: int | None,
     seed: int,
+    test_stands: pd.DataFrame | None = None,
 ) -> tuple[dict, BandScaler | None]:
     """Join the pieces of one split into {split}_X.npy and {split}_labels.csv.
 
@@ -188,6 +206,17 @@ def merge_split(
         .astype(int)
         .to_dict(),
     }
+    if split == "test":
+        if test_stands is None:
+            raise ValueError("The thesis test cohort is required to write test_stands.csv")
+        evaluable_ids = set(labels["id"].unique())
+        manifest = test_stands.copy()
+        manifest["has_usable_pixels"] = manifest["id"].isin(evaluable_ids)
+        manifest.to_csv(output_dir / TEST_STANDS_FILENAME, index=False)
+        counts["cohort_stands"] = len(manifest)
+        counts["evaluable_stands"] = int(manifest["has_usable_pixels"].sum())
+        counts["missing_pixel_stands"] = int((~manifest["has_usable_pixels"]).sum())
+
     print(
         f"{split}: {counts['stands']:,} stands, {counts['pixels']:,} pixels "
         f"(duplicates dropped: {counts['duplicate_pixels_dropped']:,})"
@@ -209,11 +238,13 @@ def split_pixels(
     split_file: str | Path = SPLIT_FILE,
     output_dir: str | Path = OUTPUT_DIR,
     *,
+    thesis_clearcut_file: str | Path = THESIS_CLEARCUT_FILE,
     max_pixels_per_stand: int | None = None,
     seed: int = 0,
     keep_pieces: bool = False,
 ) -> Path:
-    pixel_dir, split_file, output_dir = Path(pixel_dir), Path(split_file), Path(output_dir)
+    pixel_dir, split_file = Path(pixel_dir), Path(split_file)
+    thesis_clearcut_file, output_dir = Path(thesis_clearcut_file), Path(output_dir)
     if output_dir.exists():
         raise FileExistsError(f"{output_dir} exists; delete it to rebuild")
 
@@ -221,6 +252,11 @@ def split_pixels(
     if not tiles:
         raise ValueError(f"No finished tile folders in {pixel_dir}")
     table = read_split_table(split_file)
+    test_stands = thesis_test_stands(table, thesis_clearcut_file)
+    # Test keeps only the cohort (clear-cut stands dropped); train and val are unchanged
+    table = table.loc[
+        ~table["dataset_split"].eq("test") | table["id"].isin(test_stands["id"])
+    ].reset_index(drop=True)
     dates = shared_dates(pixel_dir, tiles)
     bands = common_bands(pixel_dir, tiles)
     print(f"tiles: {len(tiles)} in {pixel_dir}, dates: {len(dates)}, bands: {', '.join(bands)}")
@@ -248,6 +284,7 @@ def split_pixels(
             partial,
             max_pixels_per_stand=max_pixels_per_stand,
             seed=seed,
+            test_stands=test_stands if split == "test" else None,
         )
         scaler = split_scaler or scaler
 
@@ -260,6 +297,7 @@ def split_pixels(
         "pixel_dir": str(pixel_dir),
         "tiles": tiles,
         "split_file": str(split_file),
+        "thesis_clearcut_file": str(thesis_clearcut_file),
         "max_pixels_per_stand": max_pixels_per_stand,
         "seed": seed,
         "counts": counts,
@@ -276,6 +314,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--pixel-dir", type=Path, default=PIXEL_DIR)
     parser.add_argument("--split-file", type=Path, default=SPLIT_FILE)
+    parser.add_argument(
+        "--thesis-clearcut-file", type=Path, default=THESIS_CLEARCUT_FILE
+    )
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument(
         "--max-pixels-per-stand",
@@ -293,6 +334,7 @@ def main() -> None:
         args.pixel_dir,
         args.split_file,
         args.output_dir,
+        thesis_clearcut_file=args.thesis_clearcut_file,
         max_pixels_per_stand=args.max_pixels_per_stand,
         seed=args.seed,
         keep_pieces=args.keep_pieces,

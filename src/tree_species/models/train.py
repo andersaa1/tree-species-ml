@@ -10,6 +10,12 @@ from uuid import uuid4
 import keras
 import numpy as np
 
+from tree_species.data.oversampling import (
+    DEFAULT_MAX_OVERSAMPLING_FACTOR,
+    DEFAULT_OVERSAMPLING_ALPHA,
+    class_sampling_factors,
+    sample_class_aware_indices,
+)
 from tree_species.data.pixels import add_reference_split, load_pixel_tiles
 from tree_species.features.pixels import CLASSES, build_cnn_splits
 from tree_species.models.build_model import MODEL_BUILDERS, build_model, get_model_type
@@ -22,6 +28,9 @@ REFERENCE_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
 MODEL_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "models"
 # How often the PyTorch loop prints a progress line within an epoch
 PROGRESS_INTERVAL_SECONDS = 60
+# Validation metrics the PyTorch loop can early-stop on, and whether lower is better.
+# val_macro_f1 is over pixels; val_stand_macro_f1 over stands, soft-voting each stand's pixels.
+EARLY_STOPPING_METRICS = {"val_loss": "min", "val_macro_f1": "max", "val_stand_macro_f1": "max"}
 
 
 def _resolve_output_paths(
@@ -71,6 +80,44 @@ def _prepare_cnn_data(
     return train_split, val_split, class_weight
 
 
+class _ClassAwareBatches(keras.utils.PyDataset):
+    """Draw a fresh, fixed-length class-aware sample schedule for each epoch."""
+
+    def __init__(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        batch_size: int,
+        class_factors: np.ndarray,
+        seed: int,
+    ) -> None:
+        super().__init__()
+        self.X = X
+        self.y = y
+        self.batch_size = batch_size
+        self.class_factors = class_factors
+        self.seed = seed
+        self.epoch = 0
+        self.indices = np.empty(0, dtype=np.int64)
+        self._resample()
+
+    def __len__(self) -> int:
+        return (len(self.y) + self.batch_size - 1) // self.batch_size
+
+    def __getitem__(self, batch_index: int) -> tuple[np.ndarray, np.ndarray]:
+        start = batch_index * self.batch_size
+        indices = self.indices[start : start + self.batch_size]
+        return self.X[indices], self.y[indices]
+
+    def on_epoch_end(self) -> None:
+        self._resample()
+
+    def _resample(self) -> None:
+        rng = np.random.default_rng([self.seed, self.epoch])
+        self.indices = sample_class_aware_indices(self.y, self.class_factors, rng)
+        self.epoch += 1
+
+
 def _fit_cnn(
     model_name: str,
     train_split: Any,
@@ -81,23 +128,47 @@ def _fit_cnn(
     epochs: int,
     batch_size: int,
     patience: int,
+    oversample: bool = False,
 ) -> tuple[Any, Any]:
     model = build_model(model_name, tuple(train_split.X.shape[1:]), seed=seed)
-    history = model.fit(
-        train_split.X,
-        train_split.y,
-        validation_data=(val_split.X, val_split.y),
-        epochs=epochs,
-        batch_size=batch_size,
-        class_weight=class_weight,
-        callbacks=[
-            keras.callbacks.EarlyStopping(
-                monitor="val_loss",
-                patience=patience,
-                restore_best_weights=True,
-            )
-        ],
-    )
+    callbacks = [
+        keras.callbacks.EarlyStopping(
+            monitor="val_loss",
+            patience=patience,
+            restore_best_weights=True,
+        )
+    ]
+    if oversample:
+        class_factors = class_sampling_factors(
+            train_split.y,
+            num_classes=len(CLASSES),
+            alpha=DEFAULT_OVERSAMPLING_ALPHA,
+            max_oversampling_factor=DEFAULT_MAX_OVERSAMPLING_FACTOR,
+        )
+        train_data = _ClassAwareBatches(
+            train_split.X,
+            train_split.y,
+            batch_size,
+            class_factors,
+            seed,
+        )
+        history = model.fit(
+            train_data,
+            validation_data=(val_split.X, val_split.y),
+            epochs=epochs,
+            callbacks=callbacks,
+            shuffle=False,
+        )
+    else:
+        history = model.fit(
+            train_split.X,
+            train_split.y,
+            validation_data=(val_split.X, val_split.y),
+            epochs=epochs,
+            batch_size=batch_size,
+            class_weight=class_weight,
+            callbacks=callbacks,
+        )
     return model, history
 
 
@@ -121,12 +192,22 @@ def _fit_vision_transformer(
     patience: int,
     learning_rate: float,
     weight_decay: float,
+    early_stopping_metric: str = "val_loss",
 ) -> tuple[Any, TrainingHistory]:
-    """Fine-tune a PyTorch model with AdamW and val_loss early stopping (best weights kept).
+    """Train a PyTorch model with AdamW and early stopping (best weights kept).
 
+    early_stopping_metric is one of EARLY_STOPPING_METRICS; the history records all of them.
     Mirrors the Keras setup of _fit_cnn: class weights scale only the training loss, and the
     loss is averaged over the batch, so loss curves are comparable to the CNN histories.
     """
+    from sklearn.metrics import f1_score
+
+    from tree_species.evaluation.stand_evaluation import aggregate_to_stands
+
+    if early_stopping_metric not in EARLY_STOPPING_METRICS:
+        raise ValueError(
+            f"early_stopping_metric must be one of {', '.join(EARLY_STOPPING_METRICS)}"
+        )
     import torch
     import torch.nn.functional as F
     from torch.utils.data import DataLoader, TensorDataset
@@ -168,11 +249,13 @@ def _fit_vision_transformer(
         flush=True,
     )
 
-    def run_epoch(loader: Any, train: bool) -> tuple[float, float]:
+    def run_epoch(loader: Any, train: bool) -> tuple[float, float, Any]:
+        """Mean loss, accuracy, and (validation only) the softmax probabilities in order."""
         model.train(train)
         total_loss = torch.zeros((), device=device)
         correct = torch.zeros((), device=device, dtype=torch.long)
         seen = 0
+        probabilities = []
         start = last_report = time.monotonic()
         with torch.set_grad_enabled(train):
             for batch, (X, y) in enumerate(loader, start=1):
@@ -194,6 +277,8 @@ def _fit_vision_transformer(
                 total_loss += loss.detach() * len(y)
                 correct += (logits.argmax(dim=1) == y).sum()
                 seen += len(y)
+                if not train:
+                    probabilities.append(torch.softmax(logits.float(), dim=1).cpu())
                 now = time.monotonic()
                 if now - last_report >= PROGRESS_INTERVAL_SECONDS:
                     last_report = now
@@ -206,43 +291,69 @@ def _fit_vision_transformer(
                         f" - {seen / elapsed:.0f} pixels/s - ETA {_format_duration(eta)}",
                         flush=True,
                     )
-        return total_loss.item() / seen, correct.item() / seen
+        probs = torch.cat(probabilities).numpy() if probabilities else None
+        return total_loss.item() / seen, correct.item() / seen, probs
+
+    # The val loader is not shuffled, so its rows are in the order of val_split.labels
+    val_y = np.asarray(val_split.y)
+    val_stand_labels = val_split.labels[["id", "target"]]
+
+    def val_f1(probs: np.ndarray) -> tuple[float, float]:
+        """Macro F1 over val pixels, and over val stands by soft voting."""
+        pixel_f1 = f1_score(val_y, probs.argmax(axis=1), average="macro", zero_division=0)
+        stands = aggregate_to_stands(val_stand_labels, probs, "mean_proba")
+        stand_f1 = f1_score(
+            stands["target"], stands["predicted"], average="macro", zero_division=0
+        )
+        return float(pixel_f1), float(stand_f1)
 
     history: dict[str, list[float]] = {
         "loss": [],
         "accuracy": [],
         "val_loss": [],
         "val_accuracy": [],
+        "val_macro_f1": [],
+        "val_stand_macro_f1": [],
     }
-    best_val_loss = float("inf")
+    lower_is_better = EARLY_STOPPING_METRICS[early_stopping_metric] == "min"
+    best_value = float("inf") if lower_is_better else float("-inf")
     best_state: dict[str, Any] | None = None
     epochs_without_improvement = 0
+    print(f"Early stopping on {early_stopping_metric} (patience {patience})", flush=True)
     for epoch in range(epochs):
         epoch_start = time.monotonic()
-        loss, accuracy = run_epoch(train_loader, train=True)
-        val_loss, val_accuracy = run_epoch(val_loader, train=False)
+        loss, accuracy, _ = run_epoch(train_loader, train=True)
+        val_loss, val_accuracy, val_probs = run_epoch(val_loader, train=False)
+        val_macro_f1, val_stand_macro_f1 = val_f1(val_probs)
         for name, value in (
             ("loss", loss),
             ("accuracy", accuracy),
             ("val_loss", val_loss),
             ("val_accuracy", val_accuracy),
+            ("val_macro_f1", val_macro_f1),
+            ("val_stand_macro_f1", val_stand_macro_f1),
         ):
             history[name].append(value)
         print(
             f"Epoch {epoch + 1}/{epochs} - loss: {loss:.4f} - accuracy: {accuracy:.4f}"
             f" - val_loss: {val_loss:.4f} - val_accuracy: {val_accuracy:.4f}"
+            f" - val_macro_f1: {val_macro_f1:.4f} - val_stand_macro_f1: {val_stand_macro_f1:.4f}"
             f" - {_format_duration(time.monotonic() - epoch_start)}",
             flush=True,
         )
 
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
+        value = history[early_stopping_metric][-1]
+        if value < best_value if lower_is_better else value > best_value:
+            best_value = value
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             epochs_without_improvement = 0
         else:
             epochs_without_improvement += 1
             if epochs_without_improvement >= patience:
-                print(f"Early stopping: no val_loss improvement for {patience} epochs", flush=True)
+                print(
+                    f"Early stopping: no {early_stopping_metric} improvement for {patience} epochs",
+                    flush=True,
+                )
                 break
 
     if best_state is not None:
@@ -279,6 +390,7 @@ def train_cnn(
     epochs: int = 150,
     batch_size: int = 64,
     patience: int = 15,
+    oversample: bool = False,
 ) -> tuple[Any, Any]:
     """Prepare data, train with validation-based early stopping, and save the best model."""
     _validate_training_parameters(epochs, batch_size, patience)
@@ -303,6 +415,7 @@ def train_cnn(
         epochs=epochs,
         batch_size=batch_size,
         patience=patience,
+        oversample=oversample,
     )
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -326,6 +439,7 @@ def train_vision_transformer(
     patience: int = 15,
     learning_rate: float = 1e-4,
     weight_decay: float = 0.05,
+    early_stopping_metric: str = "val_loss",
 ) -> tuple[Any, TrainingHistory]:
     """Fine-tune a PyTorch transformer on the CNN pixel inputs and save the best checkpoint.
 
@@ -364,6 +478,7 @@ def train_vision_transformer(
         patience=patience,
         learning_rate=learning_rate,
         weight_decay=weight_decay,
+        early_stopping_metric=early_stopping_metric,
     )
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -409,6 +524,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--patience", type=int, default=15)
     parser.add_argument(
+        "--oversample",
+        action="store_true",
+        help="resample training pixels by class instead of using class-weighted loss (CNNs only)",
+    )
+    parser.add_argument(
         "--learning-rate",
         type=float,
         help="AdamW learning rate for vision_transformer (default 1e-4).",
@@ -417,6 +537,12 @@ def main(argv: list[str] | None = None) -> None:
         "--weight-decay",
         type=float,
         help="AdamW weight decay for vision_transformer (default 0.05).",
+    )
+    parser.add_argument(
+        "--early-stopping-metric",
+        choices=sorted(EARLY_STOPPING_METRICS),
+        help="PyTorch models only: metric for early stopping and the kept weights"
+        " (default val_loss); val_stand_macro_f1 soft-votes each val stand's pixels.",
     )
     args = parser.parse_args(argv)
 
@@ -431,6 +557,8 @@ def main(argv: list[str] | None = None) -> None:
     }
     model_type = get_model_type(args.model_name)
     if model_type is ModelType.TRANSFORMER:
+        if args.oversample:
+            parser.error("--oversample currently applies only to CNN models")
         model_path, history_path = _resolve_output_paths(
             args.model_name, args.model_path, args.history_path, suffix=".pt"
         )
@@ -439,6 +567,7 @@ def main(argv: list[str] | None = None) -> None:
             for name, value in (
                 ("learning_rate", args.learning_rate),
                 ("weight_decay", args.weight_decay),
+                ("early_stopping_metric", args.early_stopping_metric),
             )
             if value is not None
         }
@@ -453,6 +582,8 @@ def main(argv: list[str] | None = None) -> None:
     else:
         if args.learning_rate is not None or args.weight_decay is not None:
             parser.error("--learning-rate and --weight-decay apply only to vision_transformer")
+        if args.early_stopping_metric is not None:
+            parser.error("--early-stopping-metric applies only to the PyTorch transformers")
         model_path, history_path = _resolve_output_paths(
             args.model_name, args.model_path, args.history_path
         )
@@ -462,6 +593,7 @@ def main(argv: list[str] | None = None) -> None:
             model_path,
             history_path,
             **common,
+            oversample=args.oversample,
         )
     print(f"Saved {args.model_name} model to {model_path}")
     print(f"Saved training history to {history_path}")

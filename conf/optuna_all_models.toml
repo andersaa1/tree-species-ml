@@ -1,0 +1,70 @@
+title = "search spaces of scripts/optimize_all_models.sh"
+
+# One table per model. Every model is trained with AdamW, so every model tunes the learning
+# rate, weight decay and batch size. Kinds: float (low, high, log), int (low, high, step, log),
+# categorical (choices). Epochs, patience and the number of trials are command-line options.
+
+[pseudo_image.learning_rate]
+kind = "float"
+low = 0.00001
+high = 0.003
+log = true
+
+[pseudo_image.weight_decay]
+kind = "float"
+low = 0.000001
+high = 0.01
+log = true
+
+[pseudo_image.batch_size]
+kind = "categorical"
+choices = [128, 256, 512, 1024]
+
+[tempcnn.learning_rate]
+kind = "float"
+low = 0.0001
+high = 0.003
+log = true
+
+[tempcnn.weight_decay]
+kind = "float"
+low = 0.000001
+high = 0.01
+log = true
+
+[tempcnn.batch_size]
+kind = "categorical"
+choices = [128, 256, 512, 1024]
+
+[temporal_transformer.learning_rate]
+kind = "float"
+low = 0.0001
+high = 0.003
+log = true
+
+[temporal_transformer.weight_decay]
+kind = "float"
+low = 0.0001
+high = 0.1
+log = true
+
+[temporal_transformer.batch_size]
+kind = "categorical"
+choices = [256, 512, 1024, 2048]
+
+# Pretrained, so a lower learning-rate range
+[presto.learning_rate]
+kind = "float"
+low = 0.00001
+high = 0.001
+log = true
+
+[presto.weight_decay]
+kind = "float"
+low = 0.0001
+high = 0.1
+log = true
+
+[presto.batch_size]
+kind = "categorical"
+choices = [128, 256, 512, 1024]

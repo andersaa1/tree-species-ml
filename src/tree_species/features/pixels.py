@@ -65,6 +65,15 @@ def encode_targets(target: pd.Series) -> np.ndarray:
     return target.map({c: i for i, c in enumerate(CLASSES)}).to_numpy("int64")
 
 
+def class_weights(y: np.ndarray) -> np.ndarray:
+    """Balanced weights n / (n_present_classes * count), with 1 for absent classes."""
+    counts = np.bincount(y, minlength=len(CLASSES)).astype(np.float64)
+    present = counts > 0
+    weights = np.ones(len(CLASSES))
+    weights[present] = len(y) / (present.sum() * counts[present])
+    return weights.astype(np.float32)
+
+
 def cap_pixels_per_stand(labels: pd.DataFrame, max_pixels: int, seed: int = 0) -> np.ndarray:
     """Positions of at most max_pixels randomly chosen pixels per stand, in original order."""
     rng = np.random.default_rng(seed)

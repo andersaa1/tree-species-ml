@@ -1,4 +1,4 @@
-"""Download Sentinel-2 L2A pixel stacks for 25 x 25 km tiles of Subregion 2.
+"""Download Sentinel-2 L2A pixel stacks for 25 x 25 km tiles of Estonia.
 
 Adapted from the partner's ``scripts/download_pixel_stack_subregion2_pilot.py``
 (https://github.com/LiisL/TreeSpecies): same evalscript, 14 output bands,
@@ -22,6 +22,13 @@ Uses only the standard library. Examples::
     python scripts/download_sentinel2_tiles.py --list
     python scripts/download_sentinel2_tiles.py --tiles t64 t60
     python scripts/download_sentinel2_tiles.py --tiles all --out-dir /gpfs/.../data/sentinel2_tiles
+    python scripts/download_sentinel2_tiles.py --tiles estonia --out-dir /gpfs/.../data/sentinel2_tiles
+
+``all`` is the 5 Subregion 2 tiles above. ``estonia`` is every other tile with labelled
+stands (``scripts/estonia_tiles.csv``, built by ``make_estonia_tiles.py``), most stands
+first, so whatever the quota allows covers as many labels as possible. Tiles are
+downloaded one at a time; when every account is out of units the script stops, and a
+rerun next month continues where it stopped.
 """
 
 from __future__ import annotations
@@ -56,6 +63,14 @@ TILES = {
     "t50": (511678.0, 6556098.0, 528234.0, 6581098.0),
     "t49_pilot": (486678.0, 6506098.0, 511678.0, 6531098.0),
 }
+
+# The rest of Estonia on the same grid, most labelled stands first.
+# Built by scripts/make_estonia_tiles.py; selected with ``--tiles estonia``.
+ESTONIA_TILES_CSV = REPO_ROOT / "scripts" / "estonia_tiles.csv"
+GRID_ORIGIN = (486678.0, 6481098.0)
+GRID_STEP = 25000.0
+# Measured: a full 2500 x 2500 px tile with 26 dates costs about 4,550 PU.
+PU_PER_PIXEL = 4550 / (2500 * 2500)
 
 # The 26 ten-day windows the thesis models were trained on.
 DATES = (
@@ -133,6 +148,7 @@ class Account:
     token: str | None = None
     token_expires: float = 0.0
     exhausted: bool = False
+    refused: bool = False
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -277,12 +293,27 @@ def download_date(accounts: list[Account], payload: bytes, date_str: str, out_ti
         try:
             request_tile(account, payload, part_path)
             part_path.replace(out_tif)
+            account.refused = False
             size_mb = out_tif.stat().st_size / 1e6
             print(f"  saved {out_tif.name} ({size_mb:.0f} MB, {account.name})", flush=True)
             return
         except urllib.error.HTTPError as error:
             body = error.read().decode(errors="replace")
-            if error.code == 403 and "ACCESS_INSUFFICIENT_PROCESSING_UNITS" in body:
+            # CDSE also answers "Invalid or expired account" (COMMON_INSUFFICIENT_PERMISSIONS)
+            # once the monthly units are gone. Try once with a fresh token, then move on.
+            if (
+                error.code == 403
+                and "COMMON_INSUFFICIENT_PERMISSIONS" in body
+                and not account.refused
+            ):
+                print(f"  {account.name}: 403 invalid or expired account, new token", flush=True)
+                account.token = None
+                account.refused = True
+                continue
+            if error.code == 403 and (
+                "ACCESS_INSUFFICIENT_PROCESSING_UNITS" in body
+                or ("COMMON_INSUFFICIENT_PERMISSIONS" in body and account.refused)
+            ):
                 print(f"  {account.name}: processing units used up, switching", flush=True)
                 account.exhausted = True
                 attempt = 0
@@ -312,9 +343,29 @@ def write_band_order(tile_dir: Path) -> None:
         writer.writerows(enumerate(BAND_NAMES, start=1))
 
 
+def read_estonia_tiles() -> dict[str, tuple[float, float, float, float]]:
+    if not ESTONIA_TILES_CSV.exists():
+        return {}
+    with ESTONIA_TILES_CSV.open(newline="", encoding="utf-8") as f:
+        return {
+            row["tile"]: tuple(float(row[k]) for k in ("minx", "miny", "maxx", "maxy"))
+            for row in csv.DictReader(f)
+        }
+
+
+def estimate_pu(bbox: tuple[float, float, float, float]) -> int:
+    width, height = tile_size_px(bbox)
+    return round(width * height * PU_PER_PIXEL)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--tiles", nargs="+", default=["t64"], help='tile keys or "all"')
+    parser.add_argument(
+        "--tiles",
+        nargs="+",
+        default=["t64"],
+        help='tile keys, "all" (the 5 Subregion 2 tiles) or "estonia" (the rest of the country)',
+    )
     parser.add_argument(
         "--out-dir", type=Path, default=REPO_ROOT / "data" / "raw" / "sentinel2_tiles"
     )
@@ -325,16 +376,33 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    estonia = read_estonia_tiles()
+    known = {**TILES, **estonia}
     if args.list:
-        for key, bbox in TILES.items():
+        total = 0
+        for key, bbox in known.items():
             width, height = tile_size_px(bbox)
-            print(f"{key:10} bbox={bbox} size={width}x{height} px")
+            total += estimate_pu(bbox)
+            print(
+                f"{key:12} bbox={bbox} size={width}x{height} px "
+                f"~{estimate_pu(bbox):,} PU (running total {total:,})"
+            )
         return 0
 
-    tiles = list(TILES) if args.tiles == ["all"] else args.tiles
-    unknown = [t for t in tiles if t not in TILES]
+    tiles: list[str] = []
+    for item in args.tiles:
+        if item == "all":
+            tiles += list(TILES)
+        elif item == "estonia":
+            if not estonia:
+                raise SystemExit(f"{ESTONIA_TILES_CSV} is missing, run make_estonia_tiles.py")
+            tiles += list(estonia)
+        else:
+            tiles.append(item)
+    unknown = [t for t in tiles if t not in known]
     if unknown:
-        raise SystemExit(f"Unknown tiles: {unknown}. Available: {list(TILES)}")
+        raise SystemExit(f"Unknown tiles: {unknown}. See --list for the available tiles.")
+    TILES.update(estonia)
 
     accounts = load_accounts(args.env_file)
     print(f"{len(accounts)} CDSE account(s), {len(tiles)} tile(s), {len(DATES)} dates each")

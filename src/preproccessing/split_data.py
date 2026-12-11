@@ -14,8 +14,11 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 ORIGINAL_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_clean.gpkg"
 # Thesis test set (Subregion2 test) + all other stands re-split 90/10 into train/val
 VAL10_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_val10.gpkg"
+# Thesis test set removed, all other stands re-split 80/10/10 into train/val/test
+NEW_TEST_SPLIT_FILE = DATA_DIR / "5_split" / "final_split_new_test.gpkg"
 TEST_SUBREGION = "Subregion2"
 VAL_SIZE = 0.1
+TEST_SIZE = 0.1
 ID_COL = "id_left"
 
 # Stand file (tree species)
@@ -103,9 +106,12 @@ def assign_single_subregion(stands, subregion_folder=SUBREGION_FOLDER, id_col=ID
     name if several overlapping subregions contain it, or the first listed
     subregion if none does).
     """
+    files = sorted(Path(subregion_folder).glob("*.shp"))
+    if not files:
+        raise FileNotFoundError(f"No subregion shapefiles (*.shp) in {subregion_folder}")
     subregions = pd.concat(
         gpd.read_file(f).to_crs(stands.crs).assign(subregion=f.stem)[["subregion", "geometry"]]
-        for f in sorted(Path(subregion_folder).glob("*.shp"))
+        for f in files
     )
     centroids = stands.drop_duplicates(id_col)[[id_col, "geometry"]].copy()
     centroids["geometry"] = centroids.geometry.centroid
@@ -190,6 +196,97 @@ def get_test_split(
     return out
 
 
+def get_new_test_split(
+    original_file=ORIGINAL_SPLIT_FILE,
+    output_file=NEW_TEST_SPLIT_FILE,
+    subregion_folder=SUBREGION_FOLDER,
+    val_size=VAL_SIZE,
+    test_size=TEST_SIZE,
+    test_subregion=TEST_SUBREGION,
+    id_col=ID_COL,
+):
+    """Remove the thesis test set and split all other stands into train/val/test (80/10/10).
+
+    1. The test stands of ``test_subregion`` in ``original_file`` (the thesis
+       test set) are removed, together with every stand in a 5 km grid cell
+       (``group``) that has thesis test stands, so the thesis test set stays
+       unseen and spatially separate from the new split.
+    2. Each remaining stand keeps a single subregion
+       (see :func:`assign_single_subregion`).
+    3. They are split over all of Estonia with GroupShuffleSplit on the 5 km
+       grid cell: first ``test_size`` of the cells become test, then
+       ``val_size`` (as a share of all cells) of the rest become val. No cell is
+       in two splits. The shares are of grid cells, so the shares of stands are
+       close to, but not exactly, 80/10/10.
+
+    Clear-cut stands are not removed here; that is done later in preprocessing.
+    """
+    output_file = Path(output_file)
+    if output_file.exists():
+        raise FileExistsError(f"{output_file} exists; delete it to rebuild")
+    if not 0 < val_size < 1 or not 0 < test_size < 1 or val_size + test_size >= 1:
+        raise ValueError("val_size and test_size must be in (0, 1) and sum to less than 1")
+
+    original = gpd.read_file(original_file)
+
+    unknown = set(original["dataset_split"].unique()) - {"train", "val", "test"}
+    if unknown:
+        raise ValueError(f"{original_file} has unknown split values: {sorted(unknown)}")
+
+    is_thesis_test = original["dataset_split"].eq("test") & original["subregion"].eq(test_subregion)
+    if not is_thesis_test.any():
+        raise ValueError(f"{original_file} has no test stands in {test_subregion!r}")
+    thesis_test = original[is_thesis_test]
+    pool = original[~is_thesis_test].copy()
+    print(f"Thesis test set: {thesis_test[id_col].nunique()} stands from {test_subregion} (removed)")
+
+    in_thesis_test = pool[id_col].isin(thesis_test[id_col])
+    print(f"Removed {in_thesis_test.sum()} rows whose stand is in the thesis test set")
+    pool = pool[~in_thesis_test]
+
+    in_thesis_cell = pool["group"].isin(thesis_test["group"])
+    print(
+        f"Removed {pool.loc[in_thesis_cell, id_col].nunique()} stands "
+        "in a grid cell that has thesis test stands"
+    )
+    pool = pool[~in_thesis_cell].copy()
+
+    pool["_row"] = pool.index
+    n_rows = len(pool)
+    pool = assign_single_subregion(
+        pool, subregion_folder=subregion_folder, id_col=id_col
+    ).drop(columns="_row")
+    print(f"Removed {n_rows - len(pool)} duplicate rows (one subregion per stand)")
+
+    pool["dataset_split"] = "train"
+    split_col = pool.columns.get_loc("dataset_split")
+    gss = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=RANDOM_STATE)
+    rest_idx, test_idx = next(gss.split(pool, groups=pool["group"]))
+    pool.iloc[test_idx, split_col] = "test"
+
+    # val_size is a share of all stands, so rescale it to the share of the non-test rest
+    rest = pool.iloc[rest_idx]
+    gss = GroupShuffleSplit(
+        n_splits=1, test_size=val_size / (1 - test_size), random_state=RANDOM_STATE
+    )
+    _, val_idx = next(gss.split(rest, groups=rest["group"]))
+    pool.iloc[rest_idx[val_idx], split_col] = "val"
+
+    shared = pool.groupby("group")["dataset_split"].nunique().gt(1)
+    if shared.any():
+        raise RuntimeError(f"{shared.sum()} grid cells are in more than one split")
+
+    out = gpd.GeoDataFrame(pool.sort_index(), crs=original.crs)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    out.to_file(output_file, driver="GPKG")
+
+    print(f"\nSaved {output_file}")
+    counts = out["dataset_split"].value_counts().reindex(["train", "val", "test"])
+    print(pd.DataFrame({"stands": counts, "share": (counts / counts.sum()).round(3)}))
+
+    return out
+
+
 # =========================
 # MAIN
 # =========================
@@ -232,12 +329,33 @@ def main():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--from-original",
         action="store_true",
         help=f"keep the {TEST_SUBREGION} test set of {ORIGINAL_SPLIT_FILE.name} and split all other stands into train/val 90/10",
     )
-    if parser.parse_args().from_original:
+    mode.add_argument(
+        "--new-test",
+        action="store_true",
+        help=f"remove the {TEST_SUBREGION} test set of {ORIGINAL_SPLIT_FILE.name} and split all other stands into train/val/test 80/10/10",
+    )
+    parser.add_argument(
+        "--original-file", type=Path, default=ORIGINAL_SPLIT_FILE,
+        help="thesis split file (--new-test only)",
+    )
+    parser.add_argument(
+        "--subregion-folder", type=Path, default=SUBREGION_FOLDER,
+        help="folder of the Subregion*.shp files (--new-test only)",
+    )
+    parser.add_argument(
+        "--output", type=Path, default=NEW_TEST_SPLIT_FILE,
+        help="output split file (--new-test only)",
+    )
+    args = parser.parse_args()
+    if args.from_original:
         get_test_split()
+    elif args.new_test:
+        get_new_test_split(args.original_file, args.output, args.subregion_folder)
     else:
         main()

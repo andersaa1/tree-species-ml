@@ -4,8 +4,11 @@
 #
 # Split: data/5_split/final_split_val10.gpkg, made with
 #   python src/preproccessing/split_data.py --from-original
-# Test is the thesis test set (Subregion2 test, unchanged); every other stand of Estonia is split
-# 90/10 into train/val by 5 km grid cell, with no stand or grid cell shared with test.
+# Test assignment is the thesis Subregion2 test; every other stand of Estonia is split 90/10 into
+# train/val by 5 km grid cell, with no stand or grid cell shared with test.
+# Test stands are filtered with data/4_feature_tables/stands_overlapping_clearcuts_over20pct.csv,
+# the same clear-cut list used by the thesis. test_stands.csv records the full cohort and pixel
+# availability; stands without usable pixels cannot receive CNN predictions.
 # Clear-cut stands are already removed by preprocess_estonia.sh.
 #
 # Submit from the repository root once preprocess_estonia.sh has finished:
@@ -19,7 +22,8 @@
 #
 #   processed/cnn_splits_estonia/{train,val,test}_X.npy        raw pixels, NaN = cloudy
 #   processed/cnn_splits_estonia/{train,val,test}_labels.csv   one row per pixel
-#   processed/cnn_splits_estonia/meta.json                     dates, classes, train scaler
+#   processed/cnn_splits_estonia/test_stands.csv               all thesis test stands + pixel flag
+#   processed/cnn_splits_estonia/meta.json                     dates, classes, train scaler, counts
 #
 # Read them in the model with tree_species.data.split_files.open_split(), which memory-maps X so
 # only the rows of a batch are read. An existing output folder is never overwritten; delete it
@@ -32,7 +36,8 @@
 #   PIXEL_DIR=$DATA_DIR/processed/cnn2d_pixels_estonia_s1 \
 #   OUTPUT_DIR=$DATA_DIR/processed/cnn_splits_estonia_s1 sbatch scripts/split_pixels_estonia.sh
 #
-# Environment overrides: PROJECT_BASE, DATA_DIR, PIXEL_DIR, SPLIT_FILE, OUTPUT_DIR, VENV_DIR.
+# Environment overrides: PROJECT_BASE, DATA_DIR, PIXEL_DIR, SPLIT_FILE, THESIS_CLEARCUT_FILE,
+# OUTPUT_DIR, VENV_DIR.
 #SBATCH --job-name=split_pixels_estonia
 #SBATCH --partition=main
 #SBATCH --time=02:00:00
@@ -50,6 +55,8 @@ PROJECT_DIR=${PROJECT_DIR:-$PROJECT_BASE/tree-species-ml}
 DATA_DIR=${DATA_DIR:-$PROJECT_BASE/data}
 PIXEL_DIR=${PIXEL_DIR:-$DATA_DIR/processed/cnn2d_pixels_estonia}
 SPLIT_FILE=${SPLIT_FILE:-$DATA_DIR/5_split/final_split_val10.gpkg}
+THESIS_CLEARCUT_FILE=${THESIS_CLEARCUT_FILE:-\
+$DATA_DIR/4_feature_tables/stands_overlapping_clearcuts_over20pct.csv}
 OUTPUT_DIR=${OUTPUT_DIR:-$DATA_DIR/processed/cnn_splits_estonia}
 VENV_DIR=${VENV_DIR:-$PROJECT_BASE/venvs/tree-species-ml}
 PYTHON=$VENV_DIR/bin/python
@@ -75,6 +82,10 @@ if [[ ! -f $SPLIT_FILE ]]; then
     echo "Make it with: python src/preproccessing/split_data.py --from-original" >&2
     exit 1
 fi
+if [[ ! -f $THESIS_CLEARCUT_FILE ]]; then
+    echo "Thesis clear-cut list not found: $THESIS_CLEARCUT_FILE" >&2
+    exit 1
+fi
 if [[ -e $OUTPUT_DIR ]]; then
     echo "Output exists: $OUTPUT_DIR (delete it to rebuild)" >&2
     exit 1
@@ -89,10 +100,12 @@ fi
 echo "Splitting Estonia pixel tiles on $(hostname)"
 echo "Pixel tiles: $PIXEL_DIR"
 echo "Split file: $SPLIT_FILE"
+echo "Thesis clear-cut list: $THESIS_CLEARCUT_FILE"
 echo "Output: $OUTPUT_DIR"
 
 srun "$PYTHON" src/preproccessing/split_pixels.py \
     --pixel-dir "$PIXEL_DIR" \
     --split-file "$SPLIT_FILE" \
+    --thesis-clearcut-file "$THESIS_CLEARCUT_FILE" \
     --output-dir "$OUTPUT_DIR" \
     "$@"
