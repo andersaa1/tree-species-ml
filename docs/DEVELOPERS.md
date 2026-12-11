@@ -148,6 +148,68 @@ sacct -j <job_id> --format=JobID,State,Elapsed,MaxRSS,ExitCode
 stands of these tiles that lie outside Subregion 2 keep their clear-cut stands.
 Training drops them anyway, as they are not in the Subregion 2 reference split.
 
+### Adding Sentinel-1 bands
+
+The pixel pipeline can append two Sentinel-1 bands, `VV` and `VH`, to the 14
+Sentinel-2 bands of every date. Each pixel is then `(T, 16)` instead of `(T, 14)`.
+
+1. **Download** with `scripts/download_sentinel1_tiles.py`. It reuses the bounds
+   and size of each Sentinel-2 tile's first `pixel_stack_*.tif`, so the
+   Sentinel-1 pixels line up 1:1 with the Sentinel-2 pixels. It also uses the
+   same 26 ten-day windows and the same CDSE accounts in `.env`.
+   - Values are terrain-corrected gamma0 in dB (Sentinel-1 GRD, IW, dual
+     polarisation, 10 m). All acquisitions in a window, from ascending and
+     descending orbits, are averaged.
+   - Each tile is written to `<out-dir>/<tile>/s1_stack_<date>.tif`.
+   - It needs rasterio, so it runs from the project venv.
+   - Terrain correction costs processing units, so do one tile first and check
+     the CDSE dashboard.
+
+   ```bash
+   sbatch scripts/download_sentinel1_tiles.sbatch t49_pilot   # one tile
+   sbatch scripts/download_sentinel1_tiles.sbatch             # every Sentinel-2 tile
+   ```
+
+2. **Extract** with `S1_TILES_DIR` set:
+
+   ```bash
+   S1_TILES_DIR=/gpfs/helios/projects/forest-species-ml26/data/sentinel1_tiles \
+       ./scripts/preprocess_estonia.sh
+   ```
+
+   This passes `--s1-dir` to `filter_and_annotate_pixels.py`.
+   - A tile is submitted only once its Sentinel-1 dates are complete too.
+   - Output goes to `processed/cnn2d_pixels_estonia_s1/`. Every tile there
+     has a `bands.csv` listing its 16 bands. Tiles without it are read as the
+     14 Sentinel-2 bands.
+   - Loading tiles with different bands together raises an error.
+   - A date is dropped only if no band of any pixel is observed. A pixel is
+     dropped only if it is never observed. Sentinel-2 dates that are fully
+     cloudy are therefore kept for their Sentinel-1 values.
+
+3. **Split** into separate folders:
+
+   ```bash
+   PIXEL_DIR=/gpfs/helios/projects/forest-species-ml26/data/processed/cnn2d_pixels_estonia_s1 \
+   OUTPUT_DIR=/gpfs/helios/projects/forest-species-ml26/data/processed/cnn_splits_estonia_s1 \
+       sbatch scripts/split_pixels_estonia.sh
+   ```
+
+   `meta.json` lists the bands, and the scaler has 16 entries.
+
+In the CNN encoding, the second channel is now an observed mask per band rather
+than per date. Sentinel-1 values therefore stay marked as observed on cloudy
+dates. With Sentinel-2 alone the mask is the same as before.
+
+The temporal transformer attends to a date when any band is observed and takes
+the per-band mask as extra input. It therefore uses VV/VH on dates that are
+cloudy for Sentinel-2, and can tell a missing band from one at its mean.
+Checkpoints saved before this change still load for evaluation and prediction.
+
+Other models size their input from the data. A model trained on 14 bands cannot
+be evaluated on 16-band tiles; `predict_estonia_stands` checks this. The tabular
+RF/XGBoost features in `4_feature_tables/` still contain Sentinel-2 only.
+
 ### Training the pixel CNN
 
 Install the optional deep-learning dependencies and run the training module

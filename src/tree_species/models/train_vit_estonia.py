@@ -389,6 +389,7 @@ def train_vit_estonia(
         "input_shape": input_shape,
         "classes": CLASSES,
         "dates": list(train.dates),
+        "bands": list(train.bands),
         "scaler_mean": train.scaler.mean.tolist(),
         "scaler_std": train.scaler.std.tolist(),
         "split_dir": str(split_dir),

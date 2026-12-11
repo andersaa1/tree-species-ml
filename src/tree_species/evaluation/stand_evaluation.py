@@ -245,8 +245,18 @@ def load_predictor(model_path: str | Path) -> Any:
             log(f"predicting on GPU {torch.cuda.get_device_name(device)} ({amp_dtype})")
         else:
             log(f"WARNING: no GPU, predicting with {model_name} on CPU; this can take hours")
-        model = build_torch_model(model_name, checkpoint["input_shape"], pretrained=False)
-        model.load_state_dict(checkpoint["state_dict"])
+        if model_name == "temporal_transformer":
+            from tree_species.models.temporal_transformer import (
+                temporal_transformer_from_state_dict,
+            )
+
+            # Also loads checkpoints from before the band mask inputs were added
+            model = temporal_transformer_from_state_dict(
+                checkpoint["input_shape"], checkpoint["state_dict"]
+            )
+        else:
+            model = build_torch_model(model_name, checkpoint["input_shape"], pretrained=False)
+            model.load_state_dict(checkpoint["state_dict"])
         model.to(device).eval()
 
         def predict(X: np.ndarray, batch_size: int) -> np.ndarray:

@@ -44,12 +44,15 @@ def date_channel(dates: tuple[str, ...]) -> np.ndarray:
 
 
 def encode_pixels(X: np.ndarray, dates: tuple[str, ...], scaler: BandScaler) -> np.ndarray:
-    """(N, T, B) -> (N, T, B, 3): z-scored value (cloudy = 0), clear mask, scaled date."""
+    """(N, T, B) -> (N, T, B, 3): z-scored value (missing = 0), observed mask, scaled date.
+
+    The mask is per band, so Sentinel-1 bands stay marked as observed on dates that are cloudy
+    in Sentinel-2. For Sentinel-2 alone it equals the per-date cloud mask.
+    """
     n, t, b = X.shape
-    clear = ~np.isnan(X).any(axis=-1)
     out = np.empty((n, t, b, 3), dtype=np.float32)
     out[..., 0] = np.nan_to_num((X - scaler.mean) / scaler.std, nan=0.0)
-    out[..., 1] = clear[..., None]
+    out[..., 1] = ~np.isnan(X)
     out[..., 2] = date_channel(dates)[None, :, None]
     return out
 

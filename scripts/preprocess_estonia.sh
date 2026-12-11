@@ -11,6 +11,15 @@
 #     thesis, instead of the Subregion 2 only list in 4_feature_tables/;
 #   * results go to their own folder, processed/cnn2d_pixels_estonia/.
 #
+# Sentinel-1: with S1_TILES_DIR set (e.g. $DATA_DIR/sentinel1_tiles, filled by
+# scripts/download_sentinel1_tiles.py), the VV and VH bands of each tile and date are appended
+# after the 14 Sentinel-2 bands, a tile is only submitted once its Sentinel-1 dates are complete
+# too, and the default output folder is processed/cnn2d_pixels_estonia_s1/, so 14- and 16-band
+# tiles are never mixed:
+#
+#   S1_TILES_DIR=/gpfs/helios/projects/forest-species-ml26/data/sentinel1_tiles \
+#       ./scripts/preprocess_estonia.sh
+#
 # Run it on the login node from a checkout of this repo. It creates the venv and the clear-cut
 # list if needed and then submits itself, so do not call sbatch on it directly:
 #
@@ -21,7 +30,7 @@
 # what failed and picks up tiles downloaded since; delete a tile's output directory to redo it.
 # --array numbers count the tiles to do only, so leave it out for a full run.
 #
-# Environment overrides: DATA_DIR, TILES_DIR, OUTPUT_DIR, TILE_PATTERNS (space-separated tile
+# Environment overrides: DATA_DIR, TILES_DIR, S1_TILES_DIR, OUTPUT_DIR, TILE_PATTERNS (space-separated tile
 # name globs, default 'e[0-9]*_n[0-9]* t50 t51 t60 t64'; '*' takes every tile), N_DATES (dates a complete tile has, default 26), CLEARCUT_LAYERS
 # (space-separated shapefiles), CLEARCUT_FILE (the list; delete it to rebuild), VENV_DIR,
 # MAX_PARALLEL.
@@ -36,7 +45,12 @@ set -eo pipefail
 PROJECT_DIR=/gpfs/helios/projects/forest-species-ml26
 DATA_DIR=${DATA_DIR:-$PROJECT_DIR/data}
 TILES_DIR=${TILES_DIR:-$DATA_DIR/sentinel2_tiles}
-OUTPUT_DIR=${OUTPUT_DIR:-$DATA_DIR/processed/cnn2d_pixels_estonia}
+S1_TILES_DIR=${S1_TILES_DIR:-}
+if [[ -n $S1_TILES_DIR ]]; then
+    OUTPUT_DIR=${OUTPUT_DIR:-$DATA_DIR/processed/cnn2d_pixels_estonia_s1}
+else
+    OUTPUT_DIR=${OUTPUT_DIR:-$DATA_DIR/processed/cnn2d_pixels_estonia}
+fi
 LOG_DIR=$OUTPUT_DIR/logs
 TILE_PATTERNS=${TILE_PATTERNS:-'e[0-9]*_n[0-9]* t50 t51 t60 t64 t49_pilot'}
 N_DATES=${N_DATES:-26}
@@ -96,6 +110,13 @@ list_tiles() {
             echo "skipping $name: $n of $N_DATES dates downloaded" >&2
             continue
         fi
+        if [[ -n $S1_TILES_DIR ]]; then
+            n=$(find "$S1_TILES_DIR/$name" -maxdepth 1 -name 's1_stack_*.tif' 2>/dev/null | wc -l)
+            if [[ $n -ne $N_DATES ]] || compgen -G "$S1_TILES_DIR/$name/*.part" > /dev/null; then
+                echo "skipping $name: $n of $N_DATES Sentinel-1 dates downloaded" >&2
+                continue
+            fi
+        fi
         echo "$tile"
     done < <(find "$TILES_DIR" -mindepth 2 -maxdepth 2 -name band_order.csv -not -path '*/.*' \
         -printf '%h\n' | sort)
@@ -127,12 +148,13 @@ submit() {
     # The list goes to a new file for each submission, so a rerun cannot change a running array.
     # CLEARCUT_FILE is exported so the tasks use the same list even if the default changes
     sbatch --array="1-$n_tiles%$MAX_PARALLEL" --output="$LOG_DIR/%A_%a.out" \
-        --export="ALL,TILE_LIST=$tile_list,CLEARCUT_FILE=$CLEARCUT_FILE,OUTPUT_DIR=$OUTPUT_DIR" \
+        --export="ALL,TILE_LIST=$tile_list,CLEARCUT_FILE=$CLEARCUT_FILE,OUTPUT_DIR=$OUTPUT_DIR,S1_TILES_DIR=$S1_TILES_DIR" \
         "$@" scripts/preprocess_estonia.sh
 }
 
 run_tile() {
     local tile name partial
+    local s1_args=()
     tile=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$TILE_LIST")
     if [[ -z $tile ]]; then
         echo "task $SLURM_ARRAY_TASK_ID is past the end of $TILE_LIST" >&2
@@ -142,6 +164,10 @@ run_tile() {
     partial=$OUTPUT_DIR/$name.partial
     echo "tile: $tile"
     echo "clear-cut list: $CLEARCUT_FILE"
+    if [[ -n $S1_TILES_DIR ]]; then
+        s1_args=(--s1-dir "$S1_TILES_DIR/$name")
+        echo "Sentinel-1: $S1_TILES_DIR/$name"
+    fi
 
     # Moved into place at the end, so a tile that exists is complete and a killed task leaves
     # nothing that a rerun would skip
@@ -150,7 +176,8 @@ run_tile() {
         --raster-dir "$tile" \
         --stand-file "$STAND_FILE" \
         --clearcut-file "$CLEARCUT_FILE" \
-        --output-dir "$partial"
+        --output-dir "$partial" \
+        "${s1_args[@]}"
     mv "$partial" "$OUTPUT_DIR/$name"
 }
 

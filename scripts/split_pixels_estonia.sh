@@ -30,6 +30,12 @@
 # to rebuild. Only one tile is in memory at a time, so little memory is needed; disk use is about
 # the size of the pixel tiles (twice that while it runs).
 #
+# For tiles with Sentinel-1 bands (preprocess_estonia.sh with S1_TILES_DIR), point it at their
+# folder and write to a separate output; meta.json then lists the 16 bands:
+#
+#   PIXEL_DIR=$DATA_DIR/processed/cnn2d_pixels_estonia_s1 \
+#   OUTPUT_DIR=$DATA_DIR/processed/cnn_splits_estonia_s1 sbatch scripts/split_pixels_estonia.sh
+#
 # Environment overrides: PROJECT_BASE, DATA_DIR, PIXEL_DIR, SPLIT_FILE, THESIS_CLEARCUT_FILE,
 # OUTPUT_DIR, VENV_DIR.
 #SBATCH --job-name=split_pixels_estonia

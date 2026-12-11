@@ -13,6 +13,7 @@ from tree_species.data.pixels import (
     DATES_FILENAME,
     PIXEL_FILENAME,
     _read_tile,
+    common_bands,
 )
 from tree_species.evaluation.stand_evaluation import load_predictor
 from tree_species.features.pixels import CLASSES, BandScaler, encode_pixels
@@ -67,14 +68,14 @@ def _read_model_preprocessing(model_path: Path) -> tuple[dict[str, Any], BandSca
     if tuple(metadata["classes"]) != CLASSES:
         raise ValueError(f"Model classes {metadata['classes']} do not match {CLASSES}")
 
-    if model_path.suffix.lower() == ".keras":
-        if "bands" not in metadata:
-            raise ValueError(f"Model metadata {model_path} is missing bands")
-        if tuple(metadata["bands"]) != BANDS:
-            raise ValueError(f"Model bands {metadata['bands']} do not match {BANDS}")
+    if model_path.suffix.lower() == ".keras" and "bands" not in metadata:
+        raise ValueError(f"Model metadata {model_path} is missing bands")
+    # Temporal-transformer checkpoints from before Sentinel-1 do not list their bands; they
+    # were all trained on the 14 Sentinel-2 bands
+    bands = tuple(metadata.get("bands", BANDS))
 
     dates = tuple(str(date) for date in metadata["dates"])
-    expected_shape = (len(dates), len(BANDS), 3)
+    expected_shape = (len(dates), len(bands), 3)
     if tuple(metadata["input_shape"]) != expected_shape:
         raise ValueError(
             f"Model input shape {metadata['input_shape']} does not match {expected_shape}"
@@ -83,15 +84,15 @@ def _read_model_preprocessing(model_path: Path) -> tuple[dict[str, Any], BandSca
     mean = np.asarray(metadata["scaler_mean"], dtype=np.float32)
     std = np.asarray(metadata["scaler_std"], dtype=np.float32)
     if (
-        mean.shape != (len(BANDS),)
-        or std.shape != (len(BANDS),)
+        mean.shape != (len(bands),)
+        or std.shape != (len(bands),)
         or not np.isfinite(mean).all()
         or not np.isfinite(std).all()
         or (std <= 0).any()
     ):
         raise ValueError(f"Model metadata {model_path} has invalid band scaler values")
 
-    return {"dates": dates, "bands": BANDS}, BandScaler(mean=mean, std=std)
+    return {"dates": dates, "bands": bands}, BandScaler(mean=mean, std=std)
 
 
 def _tile_directories(processed_dir: Path) -> list[Path]:
@@ -207,6 +208,12 @@ def predict_estonia_stands(
             "Processed tile dates do not match the model metadata; "
             "the model requires its training date axis"
         )
+    bands = common_bands(processed_dir, [tile.name for tile in tiles])
+    if bands != preprocessing["bands"]:
+        raise ValueError(
+            f"Processed tile bands {bands} do not match the model's {preprocessing['bands']}; "
+            "use the tiles the model was trained on (e.g. cnn2d_pixels_estonia_s1 for Sentinel-1)"
+        )
 
     predict = load_predictor(model_path)
     totals: dict[Any, tuple[np.ndarray, float, float, int]] = {}
@@ -242,7 +249,7 @@ def predict_estonia_stands(
                 continue
 
             raw_batch = np.full(
-                (len(keep_rows), len(dates), len(BANDS)), np.nan, dtype=np.float32
+                (len(keep_rows), len(dates), len(bands)), np.nan, dtype=np.float32
             )
             raw_batch[:, tile_date_positions, :] = raw_tile[keep_rows]
             encoded = encode_pixels(raw_batch, dates, scaler)

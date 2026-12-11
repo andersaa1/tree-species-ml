@@ -1,4 +1,5 @@
-"""Load the per-tile Sentinel-2 pixel arrays and attach the thesis split and labels."""
+"""Load the per-tile Sentinel-2 (optionally + Sentinel-1) pixel arrays and attach the thesis split
+and labels."""
 
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -9,7 +10,8 @@ import pandas as pd
 
 from tree_species.split.spatial import load_reference_splits
 
-# Band order of stand_pixels.npy, as in band_order.csv of every Sentinel-2 tile
+# Band order of stand_pixels.npy, as in band_order.csv of every Sentinel-2 tile. Tiles extracted
+# with Sentinel-1 have S1_BANDS appended and list their bands in bands.csv.
 BANDS = (
     "B2",
     "B3",
@@ -26,9 +28,11 @@ BANDS = (
     "NDMI",
     "NBR",
 )
+S1_BANDS = ("VV", "VH")
 PIXEL_FILENAME = "stand_pixels.npy"
 LABELS_FILENAME = "pixel_labels.csv"
 DATES_FILENAME = "dates.csv"
+BANDS_FILENAME = "bands.csv"
 LABEL_COLUMNS = ("id", "target", "row", "col", "x", "y")
 
 
@@ -42,15 +46,37 @@ class PixelTiles:
     bands: tuple[str, ...] = BANDS
 
 
+def read_tile_bands(tile_dir: Path) -> tuple[str, ...]:
+    """Band names of a tile's B axis: bands.csv, or BANDS for tiles written before it existed."""
+    path = tile_dir / BANDS_FILENAME
+    if not path.is_file():
+        return BANDS
+    return tuple(pd.read_csv(path, encoding="utf-8-sig")["band"])
+
+
+def common_bands(processed_dir: Path, tiles: list[str]) -> tuple[str, ...]:
+    """The band names shared by all tiles; tiles with and without Sentinel-1 cannot be mixed."""
+    by_tile = {tile: read_tile_bands(processed_dir / tile) for tile in tiles}
+    distinct = set(by_tile.values())
+    if len(distinct) > 1:
+        groups = {b: [t for t, tb in by_tile.items() if tb == b] for b in distinct}
+        detail = "; ".join(f"{len(b)} bands: {', '.join(t)}" for b, t in groups.items())
+        raise ValueError(f"Tiles in {processed_dir} have different bands ({detail})")
+    return distinct.pop()
+
+
 def _read_tile(tile_dir: Path) -> tuple[np.ndarray, pd.DataFrame, list[str]]:
     X = np.load(tile_dir / PIXEL_FILENAME, mmap_mode="r")
     labels = pd.read_csv(tile_dir / LABELS_FILENAME, encoding="utf-8-sig")
     dates = pd.read_csv(tile_dir / DATES_FILENAME, encoding="utf-8-sig")["date"].tolist()
+    bands = read_tile_bands(tile_dir)
     missing = sorted(set(LABEL_COLUMNS).difference(labels.columns))
     if missing:
         raise ValueError(f"{tile_dir / LABELS_FILENAME} is missing columns: {', '.join(missing)}")
-    if X.ndim != 3 or X.shape[2] != len(BANDS):
-        raise ValueError(f"{tile_dir / PIXEL_FILENAME} has shape {X.shape}, expected (N, T, 14)")
+    if X.ndim != 3 or X.shape[2] != len(bands):
+        raise ValueError(
+            f"{tile_dir / PIXEL_FILENAME} has shape {X.shape}, expected (N, T, {len(bands)})"
+        )
     if len(labels) != X.shape[0] or len(dates) != X.shape[1]:
         raise ValueError(
             f"{tile_dir}: {X.shape} array for {len(labels)} label rows and {len(dates)} dates"
@@ -71,6 +97,7 @@ def load_pixel_tiles(processed_dir: str | Path, tiles: list[str] | None = None) 
     if not tiles:
         raise ValueError(f"No tile folders with {PIXEL_FILENAME} found in {processed_dir}")
 
+    bands = common_bands(processed_dir, tiles)
     read = {tile: _read_tile(processed_dir / tile) for tile in tiles}
     dates = sorted(set().union(*(tile_dates for _, _, tile_dates in read.values())))
     date_index = {d: i for i, d in enumerate(dates)}
@@ -85,7 +112,7 @@ def load_pixel_tiles(processed_dir: str | Path, tiles: list[str] | None = None) 
         print(f"duplicate pixels from overlapping tiles (dropped): {(~keep).sum():,}")
 
     # Fill one preallocated array tile by tile so only one tile is read at a time
-    X_all = np.full((keep.sum(), len(dates), len(BANDS)), np.nan, dtype=np.float32)
+    X_all = np.full((keep.sum(), len(dates), len(bands)), np.nan, dtype=np.float32)
     start = stop = 0
     for X, _, tile_dates in read.values():
         tile_keep = keep[stop : stop + X.shape[0]]
@@ -95,7 +122,7 @@ def load_pixel_tiles(processed_dir: str | Path, tiles: list[str] | None = None) 
         start += n_kept
 
     labels = labels[keep].reset_index(drop=True)
-    return PixelTiles(X=X_all, labels=labels, dates=tuple(dates))
+    return PixelTiles(X=X_all, labels=labels, dates=tuple(dates), bands=bands)
 
 
 def add_reference_split(

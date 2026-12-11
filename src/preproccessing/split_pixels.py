@@ -35,7 +35,7 @@ import pandas as pd
 from numpy.lib.format import open_memmap
 
 from tree_species.data.loading import SPLITS
-from tree_species.data.pixels import BANDS, DATES_FILENAME, PIXEL_FILENAME, _read_tile
+from tree_species.data.pixels import DATES_FILENAME, PIXEL_FILENAME, _read_tile, common_bands
 from tree_species.data.split_files import META_FILENAME, labels_filename, x_filename
 from tree_species.features.pixels import BandScaler, CLASSES, cap_pixels_per_stand, encode_targets
 from tree_species.split.spatial import load_reference_splits
@@ -182,15 +182,29 @@ def merge_split(
     X_out.flush()
     del X_out
 
-    label_columns = ["id", "target", "label", "dataset_split", "group", "tile", "row", "col", "x", "y"]
+    label_columns = [
+        "id",
+        "target",
+        "label",
+        "dataset_split",
+        "group",
+        "tile",
+        "row",
+        "col",
+        "x",
+        "y",
+    ]
     labels[label_columns].to_csv(output_dir / labels_filename(split), index=False)
 
     counts = {
         "stands": int(labels["id"].nunique()),
         "pixels": len(labels),
         "duplicate_pixels_dropped": int(duplicated.sum()),
-        "pixels_per_class": labels["target"].value_counts().reindex(CLASSES, fill_value=0)
-        .astype(int).to_dict(),
+        "pixels_per_class": labels["target"]
+        .value_counts()
+        .reindex(CLASSES, fill_value=0)
+        .astype(int)
+        .to_dict(),
     }
     if split == "test":
         if test_stands is None:
@@ -244,7 +258,8 @@ def split_pixels(
         ~table["dataset_split"].eq("test") | table["id"].isin(test_stands["id"])
     ].reset_index(drop=True)
     dates = shared_dates(pixel_dir, tiles)
-    print(f"tiles: {len(tiles)} in {pixel_dir}, dates: {len(dates)}")
+    bands = common_bands(pixel_dir, tiles)
+    print(f"tiles: {len(tiles)} in {pixel_dir}, dates: {len(dates)}, bands: {', '.join(bands)}")
 
     # Everything goes to a .partial folder that is moved into place at the end, so an existing
     # output folder is always complete
@@ -275,7 +290,7 @@ def split_pixels(
 
     meta = {
         "classes": list(CLASSES),
-        "bands": list(BANDS),
+        "bands": list(bands),
         "dates": dates,
         "scaler_mean": scaler.mean.tolist(),
         "scaler_std": scaler.std.tolist(),
