@@ -1,4 +1,8 @@
-"""Extract Sentinel-2 pixel time series inside forest stands and label them by main species."""
+"""Extract Sentinel-2 pixel time series inside forest stands and label them by main species.
+
+With --s1-dir, the Sentinel-1 bands of the same tile (scripts/download_sentinel1_tiles.py, same
+grid and dates) are appended after the Sentinel-2 bands of every date.
+"""
 
 import argparse
 import glob
@@ -42,9 +46,11 @@ SENTINEL2_BANDS = [
 ]
 
 
-def list_stacks(stack_dir: str | Path) -> tuple[list[str], list[str], list[str]]:
-    """Pixel-stack files sorted by date, their dates, and the band names in file order."""
-    files = sorted(glob.glob(os.path.join(stack_dir, "pixel_stack_*.tif")))
+def list_stacks(
+    stack_dir: str | Path, prefix: str = "pixel_stack"
+) -> tuple[list[str], list[str], list[str]]:
+    """Stack files sorted by date, their dates, and the band names in file order."""
+    files = sorted(glob.glob(os.path.join(stack_dir, f"{prefix}_*.tif")))
     dates = [re.search(r"(\d{4}-\d{2}-\d{2})", os.path.basename(f)).group(1) for f in files]
     bands = pd.read_csv(os.path.join(stack_dir, "band_order.csv"), encoding="utf-8-sig")
     return files, dates, bands.sort_values("band_index")["band_name"].tolist()
@@ -96,38 +102,67 @@ def stand_pixels(
     return rows, cols, idx[rows, cols] - 1
 
 
+def sentinel1_files(
+    s1_dir: str | Path, dates: list[str], s2_file: str
+) -> tuple[list[str], list[str]]:
+    """Sentinel-1 stack files for the given dates and their band names, checked against the
+    Sentinel-2 grid."""
+    files, s1_dates, bands = list_stacks(s1_dir, prefix="s1_stack")
+    by_date = dict(zip(s1_dates, files, strict=True))
+    missing = [d for d in dates if d not in by_date]
+    if missing:
+        raise ValueError(f"{s1_dir} has no Sentinel-1 stack for dates: {missing}")
+    s2_transform, s2_shape = get_raster_metadata(s2_file)[:2]
+    for d in dates:
+        transform, shape = get_raster_metadata(by_date[d])[:2]
+        # Tolerance for float rounding: t50 and t64 have a pixel size that is not a round number
+        if shape != s2_shape or not transform.almost_equals(s2_transform, precision=1e-6):
+            raise ValueError(f"{by_date[d]} is not on the grid of {s2_file}")
+    return [by_date[d] for d in dates], bands
+
+
 def get_pilot_pixel_matrix_with_stands(
     raster_dir: str | Path = PILOT_RASTER_DIR,
     stand_file: str | Path = STAND_FILE,
     clearcut_file: str | Path = CLEARCUT_FILE,
     edge_buffer_m: float = 20,
     output_dir: str | Path = OUTPUT_DIR,
+    s1_dir: str | Path | None = None,
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Pixel time series (N, T, B) of all stand pixels in the pilot raster plus their labels.
 
-    Dates with no clear pixel and pixels with no clear date are dropped. Results are also
-    saved to output_dir as stand_pixels.npy, pixel_labels.csv and dates.csv (the T axis, which
-    differs between tiles because dropped dates do).
+    With s1_dir, the Sentinel-1 bands of each date are appended after the Sentinel-2 bands.
+    Dates with no observed pixel and pixels with no observed date are dropped; a cell counts
+    as observed if any band has a value, so Sentinel-1 keeps dates that are cloudy in
+    Sentinel-2. Results are also saved to output_dir as stand_pixels.npy, pixel_labels.csv,
+    dates.csv (the T axis, which differs between tiles because dropped dates do) and bands.csv
+    (the B axis).
     """
     files, dates, bands = list_stacks(raster_dir)
     transform, shape, bounds, crs = get_raster_metadata(files[0])
+    if s1_dir is not None:
+        s1_files, s1_bands = sentinel1_files(s1_dir, dates, files[0])
 
     stands = load_stands(stand_file, clearcut_file).to_crs(crs)
     stands = stands[stands.intersects(box(*bounds))].reset_index(drop=True)
 
     rows, cols, sid = stand_pixels(stands, transform, shape, edge_buffer_m)
     X = read_pixels(files, rows, cols, len(bands))
+    if s1_dir is not None:
+        X = np.concatenate([X, read_pixels(s1_files, rows, cols, len(s1_bands))], axis=2)
+        bands = bands + s1_bands
 
-    # Dates where every stand pixel is cloudy carry no information
-    clear = ~np.isnan(X).any(axis=-1)
-    keep_t = clear.any(axis=0)
+    # Dates where no band of any stand pixel is observed carry no information. All Sentinel-2
+    # bands share one cloud mask, so without Sentinel-1 this means all-cloudy dates.
+    observed = ~np.isnan(X).all(axis=-1)
+    keep_t = observed.any(axis=0)
     dropped = [d for d, k in zip(dates, keep_t, strict=True) if not k]
-    print(f"dates: {len(dates)}, dropped as all-cloudy: {dropped}")
+    print(f"dates: {len(dates)}, dropped as unobserved: {dropped}")
     X = X[:, keep_t]
 
-    # Pixels that are never clear carry no information
-    has_obs = clear[:, keep_t].any(axis=1)
-    print(f"pixels with no clear observation (dropped): {(~has_obs).sum():,}")
+    # Pixels that are never observed carry no information
+    has_obs = observed[:, keep_t].any(axis=1)
+    print(f"pixels with no observation (dropped): {(~has_obs).sum():,}")
     X, rows, cols, sid = X[has_obs], rows[has_obs], cols[has_obs], sid[has_obs]
 
     labels = pd.DataFrame(
@@ -144,6 +179,7 @@ def get_pilot_pixel_matrix_with_stands(
     output_dir.mkdir(parents=True, exist_ok=True)
     labels.to_csv(output_dir / "pixel_labels.csv", index=False)
     pd.Series(np.array(dates)[keep_t], name="date").to_csv(output_dir / "dates.csv", index=False)
+    pd.Series(bands, name="band").to_csv(output_dir / "bands.csv", index=False)
     np.save(output_dir / "stand_pixels.npy", X)
     return X, labels
 
@@ -155,6 +191,11 @@ def main() -> None:
     parser.add_argument("--clearcut-file", type=Path, default=CLEARCUT_FILE)
     parser.add_argument("--edge-buffer-m", type=float, default=20)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    parser.add_argument(
+        "--s1-dir",
+        type=Path,
+        help="Sentinel-1 folder of the same tile (s1_stack_<date>.tif) to append its bands",
+    )
     get_pilot_pixel_matrix_with_stands(**vars(parser.parse_args()))
 
 

@@ -126,7 +126,8 @@ def summarize_pixel_tiles(
             rows.append(row)
             continue
 
-        # All bands share one cloud mask, so the first band is enough
+        # Band 0 is Sentinel-2 B2 and all Sentinel-2 bands share one cloud mask (appended
+        # Sentinel-1 bands are not cloudy), so the first band is enough
         cloudy_share = float(np.isnan(X[..., 0]).mean())
         pixels_per_stand = labels.groupby("id").size()
         per_class = labels.groupby("target").agg(stands=("id", "nunique"), pixels=("id", "size"))

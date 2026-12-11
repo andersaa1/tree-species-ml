@@ -30,7 +30,8 @@ class PixelTimeSeriesViT(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = x.permute(0, 3, 1, 2)  # (N, T, B, C) -> (N, C, T, B)
         # Nearest keeps each (date, band) cell a sharp block, so the clear mask stays 0/1.
-        # With 14 bands every band is exactly one 16-pixel patch column wide.
+        # With 14 bands every band is exactly one 16-pixel patch column wide; with 16 bands
+        # (Sentinel-2 + Sentinel-1) a band is 14 pixels and patches straddle band borders.
         x = F.interpolate(x, size=(self.image_size, self.image_size), mode="nearest")
         return self.vit(x)
 
