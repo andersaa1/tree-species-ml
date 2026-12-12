@@ -111,7 +111,12 @@ list_tiles() {
             continue
         fi
         if [[ -n $S1_TILES_DIR ]]; then
-            n=$(find "$S1_TILES_DIR/$name" -maxdepth 1 -name 's1_stack_*.tif' 2>/dev/null | wc -l)
+            # A tile with no S1 folder yet counts as 0 dates; find on a missing folder would fail
+            # the pipeline and, with set -e, end the script without a message
+            n=0
+            if [[ -d $S1_TILES_DIR/$name ]]; then
+                n=$(find "$S1_TILES_DIR/$name" -maxdepth 1 -name 's1_stack_*.tif' | wc -l)
+            fi
             if [[ $n -ne $N_DATES ]] || compgen -G "$S1_TILES_DIR/$name/*.part" > /dev/null; then
                 echo "skipping $name: $n of $N_DATES Sentinel-1 dates downloaded" >&2
                 continue
