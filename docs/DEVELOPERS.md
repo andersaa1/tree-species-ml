@@ -158,8 +158,13 @@ Sentinel-2 bands of every date. Each pixel is then `(T, 16)` instead of `(T, 14)
    Sentinel-1 pixels line up 1:1 with the Sentinel-2 pixels. It also uses the
    same 26 ten-day windows and the same CDSE accounts in `.env`.
    - Values are terrain-corrected gamma0 in dB (Sentinel-1 GRD, IW, dual
-     polarisation, 10 m). All acquisitions in a window, from ascending and
+     polarisation). All acquisitions in a window, from ascending and
      descending orbits, are averaged.
+   - To save processing units (10,000 a month per free CDSE account), each
+     request is 2x coarser (20 m, about the true resolution of IW GRD) and
+     16-bit (dB x 100). The result is written back on the 10 m Sentinel-2 grid
+     as float32 dB. `--factor 1` requests 10 m. The sbatch script writes to
+     `data/sentinel1_tiles_20m`.
    - Each tile is written to `<out-dir>/<tile>/s1_stack_<date>.tif`.
    - It needs rasterio, so it runs from the project venv.
    - Terrain correction costs processing units, so do one tile first and check
@@ -168,12 +173,13 @@ Sentinel-2 bands of every date. Each pixel is then `(T, 16)` instead of `(T, 14)
    ```bash
    sbatch scripts/download_sentinel1_tiles.sbatch t49_pilot   # one tile
    sbatch scripts/download_sentinel1_tiles.sbatch             # every Sentinel-2 tile
+   # with teammates' accounts as CDSE_CLIENT_ID_2/_SECRET_2, ... in .env
    ```
 
 2. **Extract** with `S1_TILES_DIR` set:
 
    ```bash
-   S1_TILES_DIR=/gpfs/helios/projects/forest-species-ml26/data/sentinel1_tiles \
+   S1_TILES_DIR=/gpfs/helios/projects/forest-species-ml26/data/sentinel1_tiles_20m \
        ./scripts/preprocess_estonia.sh
    ```
 

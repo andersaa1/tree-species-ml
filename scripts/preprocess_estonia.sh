@@ -11,13 +11,13 @@
 #     thesis, instead of the Subregion 2 only list in 4_feature_tables/;
 #   * results go to their own folder, processed/cnn2d_pixels_estonia/.
 #
-# Sentinel-1: with S1_TILES_DIR set (e.g. $DATA_DIR/sentinel1_tiles, filled by
+# Sentinel-1: with S1_TILES_DIR set (e.g. $DATA_DIR/sentinel1_tiles_20m, filled by
 # scripts/download_sentinel1_tiles.py), the VV and VH bands of each tile and date are appended
 # after the 14 Sentinel-2 bands, a tile is only submitted once its Sentinel-1 dates are complete
 # too, and the default output folder is processed/cnn2d_pixels_estonia_s1/, so 14- and 16-band
 # tiles are never mixed:
 #
-#   S1_TILES_DIR=/gpfs/helios/projects/forest-species-ml26/data/sentinel1_tiles \
+#   S1_TILES_DIR=/gpfs/helios/projects/forest-species-ml26/data/sentinel1_tiles_20m \
 #       ./scripts/preprocess_estonia.sh
 #
 # Run it on the login node from a checkout of this repo. It creates the venv and the clear-cut
