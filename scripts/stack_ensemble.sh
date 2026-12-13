@@ -2,11 +2,12 @@
 # Stack the best models of the est_final Optuna run (tree_species.models.stack_ensemble):
 # every model predicts the val and test pixels once, each stand gets the mean, 25 % / 75 %
 # quantiles and std of its pixel probabilities per class, and an L2 logistic regression is fitted
-# on the val stands and scored on the test stands, for each model alone (alpha 3), the best 3
-# (alpha 9) and all models (alpha 24). Submit from the repository root:
+# on the val stands and scored on the test stands, for each model alone, the best 3 and all
+# models. Each group's L2 alpha is chosen by 5-fold cross-validation on the val stands.
+# Submit from the repository root:
 #
 #   sbatch scripts/stack_ensemble.sh
-#   sbatch scripts/stack_ensemble.sh --alpha-all 30             # options go to the Python module
+#   sbatch scripts/stack_ensemble.sh --cv-metric log_loss       # options go to the Python module
 #   sbatch --partition=main --gres=none scripts/stack_ensemble.sh --skip-predict   # restack, no GPU
 #
 # Features are saved once per model (est_final_ensemble/features/); a later run only predicts the

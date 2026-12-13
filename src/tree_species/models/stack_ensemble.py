@@ -8,20 +8,24 @@ Run by scripts/stack_ensemble.sh. Two steps:
    features per model). They are saved in <output-dir>/features/<job>_<split>.csv; a job whose
    files exist is not predicted again (--overwrite-features redoes it).
 
-2. Stacking (seconds, CPU). Features standardised, then multinomial logistic regression with
+2. Stacking (minutes, CPU). Features standardised, then multinomial logistic regression with
    an L2 penalty, fitted on the val stands and scored on the test stands, for
-     single_<job>  each model on its own         (28 features,  --alpha-single, default 3)
-     best3         the three --best3 models      (84 features,  --alpha-best3,  default 9)
-     all           every model of the run        (224 features, --alpha-all,    default 24)
-   As val is the training set here, its metrics (files *_val_cv*) are out of fold:
-   each val stand is predicted by a model fitted on the other --folds folds with the same alpha
-   (no tuning). Test is scored by the model fitted on all val stands.
+     single_<job>  each model on its own         (28 features)
+     best3         the three --best3 models      (84 features)
+     all           every model of the run        (224 features)
+   The L2 alpha of each group is chosen from --alphas by stratified --folds-fold (default 5)
+   cross-validation on the val stands only, by --cv-metric (default macro F1 without MUU) of
+   the out-of-fold predictions of all val stands together; a tie goes to the larger alpha. The
+   model is then refitted on all val stands with that alpha and scored on test, which plays no
+   part in the choice. Val metrics (files *_val_cv*) are the out-of-fold predictions at the
+   chosen alpha: as the same folds chose it, they are slightly optimistic, test is not.
 
 Output, in <output-dir>/ (default outputs/optuna_all_models/est_final_ensemble/):
   features/<job>_<split>.csv                    stand features of each model
   <group>/<group>_stacking_stand_metrics.json   the same stand metrics as the base models
   <group>/<group>_stacking_stand_predictions_<split>.csv / _stand_confusion_<split>.csv
   <group>/meta_model.joblib, coefficients.csv, settings.json
+  <group>/alpha_cv.csv                          cross-validation score of every alpha
   summary.csv   every stacking group next to plain soft voting (mean of the members' mean
                 pixel probabilities) of the same models, on val and test
 """
@@ -62,6 +66,8 @@ BEST3 = (
 )
 STATS = ("mean", "q25", "q75", "std")
 STACK_SPLITS = ("val", "test")
+ALPHAS = (0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0)
+CV_METRICS = ("macro_f1_no_muu", "macro_f1", "kappa", "accuracy", "log_loss")
 SUMMARY_METRICS = ("accuracy", "balanced_accuracy", "kappa", "macro_f1", "macro_f1_no_muu",
                    "weighted_f1")
 
@@ -239,29 +245,51 @@ def soft_vote(X: pd.DataFrame, jobs: list[str]) -> pd.DataFrame:
     )
 
 
+def cv_scorer(metric: str) -> Any:
+    """score(y_true, proba, classes) for select_alpha; higher is better (log-loss is negated)."""
+    def score(y_true: np.ndarray, proba: np.ndarray, classes: np.ndarray) -> float:
+        if metric == "log_loss":
+            from sklearn.metrics import log_loss
+
+            return -float(log_loss(y_true, np.clip(proba, 1e-15, 1.0), labels=classes))
+        return float(stand_metrics(y_true, classes[proba.argmax(axis=1)])[0][metric])
+
+    return score
+
+
 def stack(
     group: str,
     jobs: list[str],
-    alpha: float,
+    alphas: list[float],
     feature_dir: Path,
     output_dir: Path,
     *,
+    cv_metric: str,
     class_weight: str | None,
     folds: int,
     seed: int,
+    n_jobs: int,
 ) -> list[dict[str, Any]]:
-    """Fit on val, score out of fold on val and on test, save; return summary rows."""
+    """Choose alpha by CV on val, refit on val, score on test, save; return summary rows."""
     import joblib
 
-    from tree_species.models.train_meta_regression import fit_meta_model, out_of_fold_proba
+    from tree_species.models.train_meta_regression import fit_meta_model, select_alpha
 
     X_val, y_val, n_val = load_features(feature_dir, jobs, "val")
     X_test, y_test, n_test = load_features(feature_dir, jobs, "test")
-    log(f"{group}: {len(jobs)} model(s), {X_val.shape[1]} features, alpha {alpha}, "
-        f"{len(X_val):,} val / {len(X_test):,} test stands")
+    log(f"{group}: {len(jobs)} model(s), {X_val.shape[1]} features, "
+        f"{len(X_val):,} val / {len(X_test):,} test stands; choosing alpha from "
+        f"{', '.join(f'{a:g}' for a in sorted(alphas))} by {folds}-fold CV on val ({cv_metric})")
 
-    oof, classes = out_of_fold_proba(X_val.to_numpy(), y_val.to_numpy(), alpha, class_weight,
-                                     folds, seed)
+    alpha, cv_table, oof, classes = select_alpha(
+        X_val.to_numpy(), y_val.to_numpy(), alphas, cv_scorer(cv_metric), class_weight, folds,
+        seed, n_jobs,
+    )
+    for row in cv_table.itertuples():
+        log(f"  alpha {row.alpha:>7g}: {cv_metric} {row.score:.4f} "
+            f"(folds {row.fold_mean:.4f} +- {row.fold_std:.4f}){'  <- chosen' if row.chosen else ''}")
+    if alpha in (min(alphas), max(alphas)) and len(set(alphas)) > 1:
+        log(f"  note: alpha {alpha:g} is at the edge of the grid; consider widening --alphas")
     model = fit_meta_model(X_val.to_numpy(), y_val.to_numpy(), alpha, class_weight)
     results = {
         "val_cv": score(y_val, n_val, pd.DataFrame(oof, columns=classes, index=X_val.index)),
@@ -272,20 +300,24 @@ def stack(
     group_dir = output_dir / group
     for path in save_results(results, group_dir, f"{group}_stacking"):
         log(f"  saved {path}")
+    cv_table.to_csv(group_dir / "alpha_cv.csv", index=False)
     joblib.dump(model, group_dir / "meta_model.joblib")
     lr = model[-1]
     pd.DataFrame(lr.coef_, index=pd.Index(lr.classes_, name="class"),
                  columns=X_val.columns).T.to_csv(group_dir / "coefficients.csv")
     settings = {
         "group": group, "members": jobs, "alpha": alpha, "C": 1 / alpha,
+        "alpha_grid": sorted(alphas), "alpha_choice": f"{folds}-fold stratified CV on val, "
+        f"{cv_metric} of the pooled out-of-fold predictions", "cv_metric": cv_metric,
         "class_weight": class_weight, "features": list(X_val.columns),
-        "stats": STATS, "train_split": "val", "val_metrics": f"out of fold, {folds} folds",
+        "stats": STATS, "train_split": "val",
+        "val_metrics": f"out of fold at the chosen alpha, {folds} folds (the folds that chose it)",
         "seed": seed, "feature_dir": str(feature_dir),
         "n_iter": [int(n) for n in np.atleast_1d(lr.n_iter_)],
     }
     (group_dir / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
     print()
-    print(format_report(f"{group} stacking, test", results["test"]["summary"],
+    print(format_report(f"{group} stacking (alpha {alpha:g}), test", results["test"]["summary"],
                         results["test"]["per_class"]))
     print()
 
@@ -308,12 +340,16 @@ def main(argv: list[str] | None = None) -> None:
                         help="Optuna all-models run folder with <job>/best_model.*")
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--best3", nargs="+", default=list(BEST3), help="jobs of the best3 group")
-    parser.add_argument("--alpha-single", type=float, default=3.0)
-    parser.add_argument("--alpha-best3", type=float, default=9.0)
-    parser.add_argument("--alpha-all", type=float, default=24.0)
+    parser.add_argument("--alphas", type=float, nargs="+", default=list(ALPHAS),
+                        help="L2 alphas to choose from by CV on val (one value: no choice)")
+    parser.add_argument("--cv-metric", choices=CV_METRICS, default="macro_f1_no_muu",
+                        help="what the CV on val maximises (log_loss: the lowest log-loss)")
     parser.add_argument("--class-weight", choices=("none", "balanced"), default="none",
                         help="class weights of the meta-model's loss")
-    parser.add_argument("--folds", type=int, default=5, help="folds of the out-of-fold val score")
+    parser.add_argument("--folds", type=int, default=5, help="CV folds of the val stands")
+    parser.add_argument("--jobs", type=int,
+                        default=int(os.environ.get("SLURM_CPUS_PER_TASK", "1")),
+                        help="CV fits run in parallel (default: the Slurm CPUs, else 1)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--presto-weights", type=Path, default=PRESTO_WEIGHTS)
     parser.add_argument("--skip-predict", action="store_true",
@@ -321,8 +357,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--overwrite-features", action="store_true",
                         help="predict again even when a model's features exist")
     args = parser.parse_args(argv)
-    if min(args.alpha_single, args.alpha_best3, args.alpha_all) <= 0:
-        parser.error("alphas must be positive")
+    if min(args.alphas) <= 0:
+        parser.error("--alphas must be positive")
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     if args.folds < 2:
         parser.error("--folds must be at least 2")
 
@@ -341,12 +379,13 @@ def main(argv: list[str] | None = None) -> None:
     log(f"stacking {len(jobs)} models: {', '.join(jobs)}")
 
     class_weight = None if args.class_weight == "none" else args.class_weight
-    groups = [(f"single_{job}", [job], args.alpha_single) for job in jobs]
-    groups += [("best3", list(args.best3), args.alpha_best3), ("all", jobs, args.alpha_all)]
+    groups = [(f"single_{job}", [job]) for job in jobs]
+    groups += [("best3", list(args.best3)), ("all", jobs)]
     rows = []
-    for group, members, alpha in groups:
-        rows += stack(group, members, alpha, feature_dir, args.output_dir,
-                      class_weight=class_weight, folds=args.folds, seed=args.seed)
+    for group, members in groups:
+        rows += stack(group, members, args.alphas, feature_dir, args.output_dir,
+                      cv_metric=args.cv_metric, class_weight=class_weight, folds=args.folds,
+                      seed=args.seed, n_jobs=args.jobs)
 
     summary = pd.DataFrame(rows)
     path = args.output_dir / "summary.csv"
@@ -355,7 +394,8 @@ def main(argv: list[str] | None = None) -> None:
              "test_kappa", "test_macro_f1", "test_macro_f1_no_muu"]
     with pd.option_context("display.width", 200, "display.max_columns", 20):
         print(summary[shown].round(4).to_string(index=False))
-    print("(val of stacking is out of fold; val of soft_vote needs no fitting)")
+    print("(alpha chosen by CV on val; val of stacking is out of fold at that alpha, "
+          "val of soft_vote needs no fitting)")
     log(f"saved {path}")
 
 
