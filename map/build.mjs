@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -343,8 +344,13 @@ function main() {
 
   const mask = existsSync(join(values.mask, 'forest_mask.json')) ? readMask(values.mask) : null;
   mkdirSync(dirname(values.out), { recursive: true });
+  const outlines = JSON.stringify(rows.map(row => row[0]));
+  const outlineFile = `${basename(values.out).replace(/\.[^.]+$/, '')}-outlines.js`;
+  writeFileSync(join(dirname(values.out), outlineFile), `standGeometry(JSON.parse('${outlines}'));\n`);
+  for (const row of rows) row[0] = null;
+  const geometry = `${outlineFile}?v=${createHash('sha1').update(outlines).digest('hex').slice(0, 8)}`;
   writeFileSync(values.out, render({
-    title: values.title, note: values.note ?? null, invented: !values.real, levels, stands: rows, hasPixels, splitSource, evaluated,
+    title: values.title, note: values.note ?? null, invented: !values.real, levels, geometry, stands: rows, hasPixels, splitSource, evaluated,
     runs: runs.map(({ values: predictions, ...run }) => ({ ...run, pred: encodeRun(predictions, evaluated) })),
     ndviTypical: ndvi ? typicalNdvi(ndvi.series, stands) : null, mask,
   }, values.title));
@@ -356,7 +362,7 @@ function main() {
   if (runs.length) console.log(`${runs.length} runs in ${new Set(runs.map(r => r.stage)).size} stages, ${evaluated.length.toLocaleString('en')} stands with a prediction, ${unmatched} rows not matched to a stand`);
   if (pixels) console.log(`pixel counts: ${pixels.values.size.toLocaleString('en')} stands, ${pixels.missing} rows not matched to a stand`);
   if (ndvi) console.log(`NDVI series: ${ndvi.encoded.size.toLocaleString('en')} stands in the file`);
-  console.log(`-> ${values.out}`);
+  console.log(`-> ${values.out} and ${outlineFile} next to it: the page needs both files`);
 }
 
 main();

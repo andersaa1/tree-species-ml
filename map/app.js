@@ -144,6 +144,9 @@ const levels = DATA.levels.map((level, i) => {
 });
 let active = null;
 let standIndex = null;
+let ringsReady = !DATA.geometry;
+let ringsAsked = false;
+let disposed = false;
 
 function setBackground(name) {
   const next = BACKGROUNDS[name];
@@ -200,6 +203,23 @@ function gridCells(level) {
   }
   level.cells = cells;
   return cells;
+}
+
+function requestGeometry() {
+  if (ringsReady || ringsAsked) return;
+  ringsAsked = true;
+  loadGeometry(DATA.geometry).then(rings => {
+    if (disposed) return;
+    if (rings.length !== N) throw new Error('the stand outlines file does not match this page, reload the page');
+    S.rings = rings;
+    ringsReady = true;
+    setStatus(SESSION.status, SESSION.failed);
+    showLevel();
+  }).catch(err => {
+    if (disposed) return;
+    ringsAsked = false;
+    setStatus(err.message, true);
+  });
 }
 
 function ensureGeometry() {
@@ -283,7 +303,15 @@ function drawVisibleStands(level) {
 
 function showLevel() {
   const zoom = map.getZoom();
-  const next = levels.filter(level => zoom >= level.minZoom).pop() || levels[0];
+  let next = levels.filter(level => zoom >= level.minZoom).pop() || levels[0];
+  if (!ringsReady) {
+    const finest = levels[levels.length - 1];
+    if (finest.stands && zoom >= finest.minZoom - 2) requestGeometry();
+    if (next.stands) {
+      if (ringsAsked) setStatus('loading stand outlines…');
+      next = levels.filter(level => !level.stands && zoom >= level.minZoom).pop() || levels[0];
+    }
+  }
   if (next === active) return;
   if (active) {
     const old = active, oldLayer = active.layer;
@@ -724,6 +752,7 @@ if (kept.colour && FACET[kept.colour]) state.lens[state.tab] = kept.colour;
 else if (state.tab === 'models' && modelState.b) state.lens.models = 'compare';
 state.colour = state.lens[state.tab];
 SESSION.teardown = () => {
+  disposed = true;
   SESSION.view = { center: map.getCenter(), zoom: map.getZoom() };
   SESSION.viewOf = SESSION.source === 'added' && SESSION.stands ? SESSION.stands : null;
   SESSION.keep[SESSION.source] = {

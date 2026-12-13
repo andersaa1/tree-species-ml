@@ -11,6 +11,29 @@ const SESSION = {
   status: '', failed: false, teardown: null, say: null, viewOf: null,
 };
 
+const GEOMETRY = { rings: null, waiting: null };
+
+function standGeometry(rings) {
+  GEOMETRY.rings = rings;
+}
+
+function loadGeometry(file) {
+  if (GEOMETRY.rings) return Promise.resolve(GEOMETRY.rings);
+  if (!GEOMETRY.waiting) {
+    GEOMETRY.waiting = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = file;
+      script.onload = () => (GEOMETRY.rings ? resolve(GEOMETRY.rings) : reject(new Error(`${file} holds no stand outlines`)));
+      script.onerror = () => reject(new Error(`could not load the stand outlines: ${file.split('?')[0]} must lie next to the page`));
+      document.head.appendChild(script);
+    }).catch(err => {
+      GEOMETRY.waiting = null;
+      throw err;
+    });
+  }
+  return GEOMETRY.waiting;
+}
+
 const embeddedData = () => JSON.parse(document.getElementById('map-data').textContent);
 const subregionNumber = name => Number(String(name).replace(/\D+/g, '')) || 0;
 const nextFrame = () => new Promise(resolve => setTimeout(resolve, 30));
@@ -38,6 +61,7 @@ function sessionData(source) {
     data.hasPixels = SESSION.pixels.size > 0;
     data.ndviTypical = null;
     data.invented = false;
+    data.geometry = null;
     return data;
   }
   const outlines = [...SESSION.subregions].sort((p, q) => p.name.localeCompare(q.name));
@@ -109,17 +133,24 @@ function decodeRings(encoded) {
   return { rings, box: [x0, y0, x1, y1] };
 }
 
-function sessionLocator() {
-  const rows = SESSION.stands ? SESSION.stands.map(s => [s.encoded, [s.id], null, s.point[0], s.point[1]]) : embeddedData().stands;
+async function sessionLocator() {
+  let rows;
+  if (SESSION.stands) {
+    rows = SESSION.stands.map(s => [s.encoded, [s.id], null, s.point[0], s.point[1]]);
+  } else {
+    const data = embeddedData();
+    const rings = data.geometry ? await loadGeometry(data.geometry) : null;
+    rows = data.stands.map((row, i) => [rings ? rings[i] : row[0], row[1], null, row[3], row[4]]);
+  }
   const stands = rows.map(([encoded, meta, , x, y]) => ({ id: meta[0], point: [x, y], ...decodeRings(encoded) }));
   return { stands, locator: standLocator(stands) };
 }
 
-function tableIds({ head, rows }) {
+async function tableIds({ head, rows }) {
   const id = head.indexOf('id');
   if (id >= 0) return Float64Array.from(rows, row => parseFloat(row[id]));
   const cx = head.indexOf('x'), cy = head.indexOf('y');
-  const { stands, locator } = sessionLocator();
+  const { stands, locator } = await sessionLocator();
   const found = locatePoints(rows.map(row => [parseFloat(row[cx]), parseFloat(row[cy])]), stands, locator, new Set());
   return Float64Array.from(found, i => (i < 0 ? NaN : stands[i].id));
 }
@@ -240,7 +271,7 @@ async function addFiles(items) {
       let table, ids;
       try {
         table = parseTable(await item.file.text());
-        ids = tableIds(table);
+        ids = await tableIds(table);
       } catch (err) {
         skipped.push(item.file.name);
         firstError = firstError || err;
